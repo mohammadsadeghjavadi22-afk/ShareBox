@@ -1,0 +1,27 @@
+
+name: Extract ShareBox Project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project ZIP
+        run: |
+          unzip -q ShareBox-Full-Repository.zip -d /tmp/sharebox-source
+          rsync -a --exclude='.git' /tmp/sharebox-source/ ./
+          rm -f ShareBox-Full-Repository.zip
+
+      - name: Commit extracted files
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Extract complete ShareBox project"
