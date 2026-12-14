@@ -1,0 +1,40 @@
+
+name: Build ShareBox APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/android.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: دریافت کد پروژه
+        uses: actions/checkout@v4
+
+      - name: نصب Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: نصب Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: ساخت APK
+        run: gradle assembleDebug
+
+      - name: ذخیره APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShareBox-APK
+          path: app/build/outputs/apk/debug/*.apk
