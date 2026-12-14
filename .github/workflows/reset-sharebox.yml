@@ -1,0 +1,48 @@
+
+name: Reset ShareBox Project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract clean project
+        run: |
+          ZIP=$(find . -maxdepth 1 -iname '*ShareBox*Clean*Project*.zip' -print -quit)
+
+          if [ -z "$ZIP" ]; then
+            echo "ZIP NOT FOUND"
+            exit 1
+          fi
+
+          mkdir -p /tmp/sharebox
+          unzip -q "$ZIP" -d /tmp/sharebox
+
+          if [ ! -f /tmp/sharebox/app/build.gradle.kts ]; then
+            echo "Android app folder not found in ZIP"
+            exit 1
+          fi
+
+          find . -mindepth 1 -maxdepth 1 \
+            ! -name '.git' \
+            ! -name "$(basename "$ZIP")" \
+            -exec rm -rf {} +
+
+          cp -a /tmp/sharebox/. .
+          rm -f "$ZIP"
+
+      - name: Commit clean project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Clean and replace ShareBox project"
+          git push
