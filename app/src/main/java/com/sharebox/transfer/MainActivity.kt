@@ -42,10 +42,11 @@ import java.security.SecureRandom
 import java.util.Locale
 
 private const val PORT = 45454
-private val Navy = Color(0xFF0B1020)
-private val Panel = Color(0xFF171D35)
+private val Navy = Color(0xFF050509)
+private val Panel = Color(0xFF10131C)
 private val Purple = Color(0xFF8B5CF6)
-private val Lavender = Color(0xFFC4B5FD)
+private val Lavender = Color(0xFFB7A1FF)
+private val NeonBlue = Color(0xFF168BFF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,21 +90,21 @@ private fun ShareBoxApp(context: Context) {
         onDispose { try { server?.close() } catch (_: Exception) {} }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary=Purple, secondary=Lavender, background=Navy, surface=Panel, onSurface=Color.White)) {
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF29204D), Navy, Color(0xFF080C18))))) {
+    MaterialTheme(colorScheme = darkColorScheme(primary=Purple, secondary=NeonBlue, background=Navy, surface=Panel, onSurface=Color.White)) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF11101B), Navy, Color(0xFF020204))))) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp, vertical=14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(50.dp).background(Purple, RoundedCornerShape(16.dp)), contentAlignment=Alignment.Center) {
-                        Icon(Icons.Default.FlashOn, null, tint=Color.White, modifier=Modifier.size(31.dp))
+                    Box(Modifier.size(54.dp).background(Brush.linearGradient(listOf(NeonBlue, Purple)), RoundedCornerShape(18.dp)), contentAlignment=Alignment.Center) {
+                        Icon(Icons.Default.Share, null, tint=Color.White, modifier=Modifier.size(31.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("ShareBox", fontSize=28.sp, fontWeight=FontWeight.ExtraBold, color=Lavender)
-                        Text("انتقال مستقیم فایل بین گوشی‌ها", fontSize=12.sp, color=Color.LightGray)
+                        Text("ShareBox", fontSize=28.sp, fontWeight=FontWeight.ExtraBold, color=Color.White)
+                        Text("انتقال سریع • امن • بدون اینترنت", fontSize=12.sp, color=Color.LightGray)
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -247,13 +248,13 @@ private fun ShareBoxApp(context: Context) {
 
 @Composable
 private fun ActionCard(title:String, subtitle:String, icon:androidx.compose.ui.graphics.vector.ImageVector, modifier:Modifier, onClick:()->Unit) {
-    Card(onClick=onClick, modifier=modifier.height(138.dp), colors=CardDefaults.cardColors(containerColor=Panel), shape=RoundedCornerShape(22.dp)) {
+    Card(onClick=onClick, modifier=modifier.height(142.dp), colors=CardDefaults.cardColors(containerColor=Panel), shape=RoundedCornerShape(24.dp), border=androidx.compose.foundation.BorderStroke(1.dp, NeonBlue.copy(alpha=.28f))) {
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement=Arrangement.Center, horizontalAlignment=Alignment.CenterHorizontally) {
-            Box(Modifier.size(48.dp).background(Purple.copy(alpha=.22f), CircleShape), contentAlignment=Alignment.Center) {
-                Icon(icon, null, tint=Lavender, modifier=Modifier.size(26.dp))
+            Box(Modifier.size(58.dp).background(Brush.linearGradient(listOf(NeonBlue.copy(alpha=.30f), Purple.copy(alpha=.30f))), CircleShape), contentAlignment=Alignment.Center) {
+                Icon(icon, null, tint=NeonBlue, modifier=Modifier.size(29.dp))
             }
-            Spacer(Modifier.height(9.dp)); Text(title, fontWeight=FontWeight.Bold, color=Color.White)
-            Text(subtitle, fontSize=11.sp, color=Color.LightGray)
+            Spacer(Modifier.height(9.dp)); Text(title, fontWeight=FontWeight.Bold, color=Color.White, fontSize=14.sp)
+            Text(subtitle, fontSize=10.sp, color=Color.LightGray)
         }
     }
 }
