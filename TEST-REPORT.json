@@ -1,53 +1,18 @@
 {
-  "project": "ShareBox",
-  "version": "2.6-pro-recovery",
-  "versionCode": 16,
-  "artifact_type": "Android source ZIP; not a compiled APK",
-  "changes_2_6": [
-    "Send queue supports adding files in multiple picker sessions, deduplicating by URI and limiting the queue to 100 items",
-    "Send screen displays queue count and known total size, allows removing visible queued files and clearing the queue",
-    "Received files manager lists persisted partial transfers with metadata and received/expected size",
-    "Partial transfer metadata is saved beside resumable chunk files and removed after successful finalization",
-    "Users can delete a partial transfer and its metadata from the received files manager",
-    "Added missing FileOutputStream import used by chunked receive code",
-    "Removed unnecessary usesCleartextTraffic application flag"
+  "version": "2.8-role-reversal",
+  "source_changes": [
+    "Sender hosts TCP server after content selection and displays QR with sender IP and one-time PIN.",
+    "Receiver scans sender QR and connects as TCP client.",
+    "New sender-server and receiver-client protocol paths retain ECDH/PBKDF2/HMAC authentication, AES-GCM chunk encryption, per-chunk acknowledgements and SHA-256 final verification.",
+    "Selected app APK sets and selected files are sent through the same transfer queue.",
+    "Transfer progress and cancellation UI added for the new role flow."
   ],
-  "implemented_in_source_from_previous_versions": [
-    "Persian RTL dark Jetpack Compose interface and animated splash screen",
-    "multi-file local TCP transfer",
-    "Android NSD discovery on shared local Wi-Fi",
-    "Wi-Fi Direct peer discovery, receiver group creation and peer connection requests",
-    "QR pairing and six-digit PIN",
-    "ephemeral P-256 ECDH key agreement combined with PIN-derived key material",
-    "HMAC challenge authentication and AES-256-GCM authenticated chunk encryption",
-    "256 KiB acknowledged transfer chunks",
-    "SHA-256 source fingerprint and completed-file integrity verification",
-    "receiver-side persistent partial files and retry/resume by stable transfer ID",
-    "sender-side and receiver-side active socket cancellation",
-    "foreground data-sync service with ongoing notification and bounded partial wake lock",
-    "received Downloads file manager: list, open, share and delete",
-    "installed app APK set export including split APKs",
-    "local transfer history",
-    "Android Sharesheet integration for ACTION_SEND and ACTION_SEND_MULTIPLE",
-    "interactive feature center"
+  "not_verified": [
+    "Gradle compilation",
+    "APK build",
+    "Two-device transfer on Wi-Fi/hotspot",
+    "Wi-Fi Direct interoperability and group-owner address routing",
+    "Background lifecycle behavior during process death or screen-off"
   ],
-  "known_limitations": [
-    "Automatic recovery after Android kills the entire process is manual: reopen ShareBox and retry sending the same source file",
-    "Multi-file transfer is sequential within one batch; no parallel multi-device queue",
-    "Unattended Wi-Fi Direct discovery in the background is not guaranteed due to Android platform restrictions",
-    "Real ad network integration and publisher/ad-unit identifiers are not configured",
-    "Release signing key and signed release APK are not included"
-  ],
-  "verification": {
-    "zip_integrity": "passed after packaging",
-    "android_build": "not run in this environment",
-    "two_device_transfer_test": "not run",
-    "wifi_direct_test": "not run",
-    "resume_after_disconnect_test": "not run",
-    "background_transfer_test": "not run",
-    "share_intent_test": "not run",
-    "release_certification": "not performed"
-  },
-  "icon": "User-selected S mark with purple and blue neon styling; existing project icon assets preserved",
-  "release_warning": "Source-level update only. Build and verify on real Android devices before release."
+  "release_status": "source update only; not release certified"
 }

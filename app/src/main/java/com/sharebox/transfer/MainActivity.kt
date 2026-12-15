@@ -170,11 +170,18 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var progress by remember { mutableFloatStateOf(0f) }
     var status by remember { mutableStateOf("برای شروع، ارسال یا دریافت را انتخاب کن.") }
     var server by remember { mutableStateOf(TransferRuntime.serverSocket) }
+    var senderServer by remember { mutableStateOf<ServerSocket?>(null) }
+    var senderQrIp by remember { mutableStateOf("") }
+    var senderQrPin by remember { mutableStateOf("") }
+    var senderWaiting by remember { mutableStateOf(false) }
+    var senderConnected by remember { mutableStateOf(false) }
+    var receiverConnected by remember { mutableStateOf(false) }
     val activeSendSocket = TransferRuntime.activeSendSocket
     val activeReceiveSocket = TransferRuntime.activeReceiveSocket
     var history by remember { mutableStateOf(loadHistory(context)) }
     var apps by remember { mutableStateOf(emptyList<InstalledApp>()) }
     var appsLoading by remember { mutableStateOf(false) }
+    val selectedApps = remember { mutableStateListOf<InstalledApp>() }
     val scope = rememberCoroutineScope()
 
     // Files shared into ShareBox from another app are queued on the Send screen.
@@ -290,7 +297,28 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 if (scanned.scheme == "sharebox" && scannedIp.isNotBlank() && scannedPin.length == 6) {
                     ip = scannedIp
                     pin = scannedPin
-                    status = "اطلاعات اتصال از QR دریافت شد. آماده ارسال هستی."
+                    status = "QR فرستنده شناسایی شد؛ در حال اتصال امن..."
+                    tab = 11
+                    receiverConnected = false
+                    scope.launch {
+                        sending = true
+                        progress = 0f
+                        startTransferForeground(context, "در حال دریافت فایل از ShareBox")
+                        try {
+                            val received = receiveBatchAsClient(context, scannedIp, scannedPin, activeReceiveSocket) { fraction, message ->
+                                scope.launch(Dispatchers.Main) { receiverConnected = true; progress = fraction; status = message }
+                            }
+                            status = "دریافت ${received.size} فایل کامل شد."
+                            history = (received.map { "دریافت: $it" } + history).take(100)
+                            saveHistory(context, history)
+                            progress = 1f
+                        } catch (e: Exception) {
+                            status = "دریافت ناموفق: ${e.message ?: "اتصال برقرار نشد"}"
+                        } finally {
+                            stopTransferForeground(context)
+                            sending = false
+                        }
+                    }
                 } else status = "QR معتبر ShareBox نیست."
             } catch (_: Exception) { status = "خواندن QR ناموفق بود." }
         }
@@ -317,6 +345,51 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         }
     }
 
+
+    fun startSenderHost() {
+        val chosen = files.toList()
+        if (chosen.isEmpty()) { status = "ابتدا حداقل یک فایل یا برنامه انتخاب کن."; return }
+        val sessionPin = newPin()
+        senderQrPin = sessionPin
+        senderQrIp = localIp(context).orEmpty()
+        if (senderQrIp.isBlank()) { status = "آدرس شبکه پیدا نشد؛ هر دو گوشی را به یک Wi-Fi یا هات‌اسپات وصل کن."; return }
+        try { senderServer?.close() } catch (_: Exception) {}
+        senderWaiting = true
+        senderConnected = false
+        tab = 10
+        startTransferForeground(context, "ShareBox آماده ارسال است")
+        TransferRuntime.scope.launch {
+            var serverSocket: ServerSocket? = null
+            try {
+                serverSocket = ServerSocket(PORT)
+                senderServer = serverSocket
+                val socket = serverSocket.accept()
+                withContext(Dispatchers.Main) {
+                    senderWaiting = false
+                    senderConnected = true
+                    status = "گوشی دریافت‌کننده متصل شد؛ در حال ارسال..."
+                    sending = true
+                    progress = 0f
+                }
+                sendBatchAsServer(context, chosen, socket, sessionPin, activeSendSocket) { fraction ->
+                    scope.launch(Dispatchers.Main) { progress = fraction; status = "در حال ارسال فایل‌ها..." }
+                }
+                withContext(Dispatchers.Main) {
+                    status = "ارسال ${chosen.size} فایل کامل شد."
+                    history = (chosen.map { "ارسال: ${it.name}" } + history).take(100)
+                    saveHistory(context, history)
+                    progress = 1f
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { status = "ارسال ناموفق: ${e.message ?: "اتصال برقرار نشد"}" }
+            } finally {
+                try { serverSocket?.close() } catch (_: Exception) {}
+                senderServer = null
+                withContext(Dispatchers.Main) { senderWaiting = false; sending = false; stopTransferForeground(context) }
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(primary = Purple, secondary = Blue, background = Bg, surface = Panel, onSurface = Color.White)) {
         Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -332,27 +405,72 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             Text("ShareBox", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                             Text("انتقال سریع فایل بین گوشی‌ها", fontSize = 11.sp, color = Muted)
                         }
-                        IconButton(onClick = { status = "برای انتقال، هر دو گوشی باید به یک Wi‑Fi یا هات‌اسپات متصل باشند." }) {
+                        IconButton(onClick = { tab = 8 }) {
                             Icon(Icons.Default.Settings, "راهنما", tint = Muted)
                         }
                     }
                 }
             },
             bottomBar = {
-                Column {
-                    AdPlaceholder()
-                    NavigationBar(containerColor = Color(0xFF12101D), contentColor = Color.White) {
-                    val items = listOf(Triple("خانه", Icons.Default.Home, 0), Triple("ارسال", Icons.Default.Send, 1), Triple("دریافت", Icons.Default.Download, 2), Triple("برنامه‌ها", Icons.Default.Apps, 3), Triple("تاریخچه", Icons.Default.History, 4), Triple("فایل‌ها", Icons.Default.Folder, 5), Triple("امکانات", Icons.Default.Apps, 7))
-                    items.forEach { (label, icon, index) ->
-                        NavigationBarItem(selected = tab == index, onClick = { tab = index; if (index == 3 && apps.isEmpty()) loadApps() }, icon = { Icon(icon, null) }, label = { Text(label, fontSize = 10.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Purple, unselectedIconColor = Muted, unselectedTextColor = Muted))
-                    }
-                }
+                NavigationBar(containerColor = Color(0xFF12101D), contentColor = Color.White) {
+                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 },
+                        icon = { Icon(Icons.Default.Home, null) }, label = { Text("خانه") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Purple, unselectedIconColor = Muted, unselectedTextColor = Muted))
+                    NavigationBarItem(selected = tab == 8, onClick = { tab = 8 },
+                        icon = { Icon(Icons.Default.Settings, null) }, label = { Text("تنظیمات") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Purple, unselectedIconColor = Muted, unselectedTextColor = Muted))
                 }
             }
         ) { padding ->
             when (tab) {
-                0 -> HomePage(Modifier.padding(padding), files.size, receiverOn, status,
-                    onSend = { tab = 1 }, onReceive = { tab = 2 }, onApps = { tab = 3; if (apps.isEmpty()) loadApps() }, onFiles = { picker.launch(arrayOf("*/*")); tab = 1 }, onConnection = { tab = 6 })
+                0 -> HomePage(Modifier.padding(padding), receiverOn, status,
+                    onSend = { tab = 9; if (apps.isEmpty()) loadApps() },
+                    onReceive = { qrScanner.launch(ScanOptions().setPrompt("QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
+                8 -> SettingsPage(Modifier.padding(padding), status,
+                    onHelp = { status = "برای انتقال، گوشی دریافت‌کننده باید آماده باشد و فرستنده QR را اسکن کند." })
+                9 -> SendSelectionPage(Modifier.padding(padding), apps, appsLoading, selectedApps.toList(), files.size,
+                    onRefresh = { loadApps() },
+                    onToggleApp = { app -> if (selectedApps.any { it.packageName == app.packageName }) selectedApps.removeAll { it.packageName == app.packageName } else selectedApps.add(app) },
+                    onPickFiles = { picker.launch(arrayOf("*/*")) },
+                    onConfirm = {
+                        if (selectedApps.isEmpty() && files.isEmpty()) status = "حداقل یک برنامه یا فایل انتخاب کن."
+                        else {
+                            val chosenApps = selectedApps.toList()
+                            if (chosenApps.isEmpty()) {
+                                startSenderHost()
+                            } else {
+                                scope.launch(Dispatchers.IO) {
+                                    val generated = mutableListOf<PickedFile>()
+                                    chosenApps.forEach { app ->
+                                        try {
+                                            val exportDir = File(context.cacheDir, "shared_apks").apply { mkdirs() }
+                                            val safeName = app.label.replace(Regex("[^A-Za-z0-9آ-ی._-]"), "_").take(50).ifBlank { "app" }
+                                            val bundle = File(exportDir, "$safeName-apk-set.zip")
+                                            java.util.zip.ZipOutputStream(bundle.outputStream().buffered()).use { zip ->
+                                                app.sourcePaths.forEachIndexed { index, path ->
+                                                    val source = File(path)
+                                                    val entryName = if (index == 0) "base.apk" else "split_${index}_${source.name}.apk"
+                                                    zip.putNextEntry(java.util.zip.ZipEntry(entryName))
+                                                    FileInputStream(source).use { it.copyTo(zip) }
+                                                    zip.closeEntry()
+                                                }
+                                                zip.putNextEntry(java.util.zip.ZipEntry("PACKAGE.txt"))
+                                                zip.write(("Package: ${app.packageName}\\nApp: ${app.label}\\nAPK parts: ${app.sourcePaths.size}\\n").toByteArray())
+                                                zip.closeEntry()
+                                            }
+                                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", bundle)
+                                            generated.add(PickedFile(uri, bundle.name, bundle.length()))
+                                        } catch (_: Exception) {}
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        files = (files + generated).distinctBy { it.uri.toString() }
+                                        selectedApps.clear()
+                                        startSenderHost()
+                                    }
+                                }
+                            }
+                        }
+                    })
                 1 -> SendPage(Modifier.padding(padding), files, ip, pin, sending, progress, status,
                     onPick = { picker.launch(arrayOf("*/*")) },
                     onRemove = { index -> files = files.toMutableList().also { if (index in it.indices) it.removeAt(index) } },
@@ -379,53 +497,16 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     },
                     onCancel = { try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {} }
                 )
-                2 -> ReceivePage(Modifier.padding(padding), receiverOn, ip, receiverPin, status, progress,
-                    onToggle = {
-                        if (!receiverOn) {
-                            val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-                            if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) wifiDirectController.createReceiverGroup()
-                            else { wifiPermissionPurpose = "receiver"; wifiPermissionLauncher.launch(arrayOf(permission)) }
-                            val sessionPin = newPin()
-                            receiverPin = sessionPin
-                            TransferRuntime.receiverPin = sessionPin
-                            startTransferForeground(context, "حالت دریافت ShareBox فعال است")
-                            TransferRuntime.scope.launch {
-                                try {
-                                    val ss = ServerSocket(PORT)
-                                    TransferRuntime.serverSocket = ss
-                                    withContext(Dispatchers.Main) { server = ss; receiverOn = true; ip = TransferRuntime.receiverIp.ifBlank { localIp(context).orEmpty() }; status = "آماده دریافت؛ کد را به فرستنده بده." }
-                                    while (!ss.isClosed) {
-                                        val socket = ss.accept()
-                                        activeReceiveSocket.set(socket)
-                                        try {
-                                            val incoming = receiveBatch(context, socket, sessionPin) { f, msg -> scope.launch(Dispatchers.Main) { progress = f; status = msg } }
-                                            withContext(Dispatchers.Main) { status = "دریافت ${incoming.size} فایل کامل شد."; history = (incoming.map { "دریافت: $it" } + history).take(100); saveHistory(context, history); progress = 1f }
-                                        } catch (e: Exception) { withContext(Dispatchers.Main) { status = "انتقال ناموفق: ${e.message ?: "خطا"}" } }
-                                        finally {
-                                            activeReceiveSocket.compareAndSet(socket, null)
-                                            try { socket.close() } catch (_: Exception) {}
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    TransferRuntime.serverSocket = null
-                                    stopTransferForeground(context)
-                                    withContext(Dispatchers.Main) { server = null; receiverOn = false; if (e !is java.net.SocketException) status = "خطای دریافت: ${e.message}" }
-                                }
-                            }
-                        } else {
-                            try { (TransferRuntime.serverSocket ?: server)?.close() } catch (_: Exception) {}
-                            TransferRuntime.serverSocket = null
-                            TransferRuntime.receiverPin = ""
-                            TransferRuntime.receiverIp = ""
-                            try { activeReceiveSocket.getAndSet(null)?.close() } catch (_: Exception) {}
-                            stopTransferForeground(context)
-                            server = null
-                            receiverOn = false
-                            val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-                            if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) wifiDirectController.removeGroup()
-                            status = "حالت دریافت متوقف شد؛ اتصال مستقیم نیز در حال بسته‌شدن است."
-                        }
+                2 -> ReceiverScanPage(Modifier.padding(padding), status,
+                    onScan = { qrScanner.launch(ScanOptions().setPrompt("QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
+                10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, files, progress, status,
+                    waiting = senderWaiting, sending = sending, connected = senderConnected,
+                    onCancel = {
+                        try { senderServer?.close() } catch (_: Exception) {}
+                        try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
+                        senderWaiting = false; sending = false; tab = 0
                     })
+                11 -> TransferProgressPage(Modifier.padding(padding), "دریافت", progress, status, sending, receiverConnected)
                 3 -> AppsPage(Modifier.padding(padding), apps, appsLoading, onRefresh = { loadApps() }, onSendApk = { app ->
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -531,39 +612,27 @@ private fun ShareBoxSplashScreen() {
 }
 
 @Composable
-private fun HomePage(modifier: Modifier, fileCount: Int, receiverOn: Boolean, status: String, onSend: () -> Unit, onReceive: () -> Unit, onApps: () -> Unit, onFiles: () -> Unit, onConnection: () -> Unit) {
-    Column(modifier.fillMaxSize().padding(horizontal = 18.dp).padding(top = 12.dp)) {
-        Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.background(Brush.linearGradient(listOf(Color(0xFF292044), Color(0xFF151B32)))).padding(20.dp)) {
-                Text("همه‌چیز آماده انتقال است", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(7.dp))
-                Text("فایل‌ها و برنامه‌ها را بین دو گوشی جابه‌جا کن؛ بدون نیاز به اینترنت", color = Muted, fontSize = 12.sp)
+private fun HomePage(modifier: Modifier, receiverOn: Boolean, status: String, onSend: () -> Unit, onReceive: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.background(Brush.linearGradient(listOf(Color(0xFF292044), Color(0xFF151B32)))).padding(24.dp)) {
+                Text("ShareBox آماده انتقال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(10.dp))
+                Text("فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن.", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(18.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Wifi, null, tint = Blue)
-                    Spacer(Modifier.width(7.dp))
-                    Text("اتصال محلی • ${if (receiverOn) "در حال دریافت" else "آماده"}", color = Color.White, fontSize = 12.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (receiverOn) "حالت دریافت فعال است" else "اتصال محلی آماده", color = Color.White, fontSize = 12.sp)
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
-        Text("انتقال", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeTile("ارسال", "عکس، فیلم و فایل", Icons.Default.Send, Blue, Modifier.weight(1f), onSend)
-            HomeTile("دریافت", "گرفتن فایل از گوشی", Icons.Default.Download, Purple, Modifier.weight(1f), onReceive)
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeTile("برنامه‌ها", "ارسال فایل APK", Icons.Default.Apps, Purple, Modifier.weight(1f), onApps)
-            HomeTile("فایل‌ها", "$fileCount فایل انتخاب‌شده", Icons.Default.FolderOpen, Blue, Modifier.weight(1f), onFiles)
-        }
-        Spacer(Modifier.height(12.dp))
-        HomeTile("اتصال با QR", "اسکن کد یا نمایش کد اتصال", Icons.Default.QrCode2, Blue, Modifier.fillMaxWidth(), onConnection)
+        Spacer(Modifier.height(34.dp))
+        HomeTile("ارسال", "انتخاب برنامه‌ها و فایل‌ها", Icons.Default.Send, Blue, Modifier.fillMaxWidth().height(150.dp), onSend)
         Spacer(Modifier.height(18.dp))
+        HomeTile("دریافت", "آماده‌سازی اتصال و دریافت", Icons.Default.Download, Purple, Modifier.fillMaxWidth().height(150.dp), onReceive)
+        Spacer(Modifier.height(24.dp))
         StatusCard(status)
-        Spacer(Modifier.height(14.dp))
-        Text("نکته: برای انتقال محلی، هر دو گوشی باید به یک شبکه Wi‑Fi یا هات‌اسپات متصل باشند.", color = Muted, fontSize = 11.sp)
     }
 }
 
@@ -575,6 +644,66 @@ private fun HomeTile(title: String, subtitle: String, icon: androidx.compose.ui.
             Spacer(Modifier.height(12.dp)); Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text(subtitle, color = Muted, fontSize = 10.sp)
         }
+    }
+}
+
+
+@Composable
+private fun ReceiverScanPage(modifier: Modifier, status: String, onScan: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.QrCodeScanner, null, tint = Blue, modifier = Modifier.size(72.dp))
+        Spacer(Modifier.height(18.dp))
+        Text("دریافت فایل", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("کد QR نمایش‌داده‌شده در گوشی فرستنده را اسکن کن تا اتصال امن برقرار شود.", color = Muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(22.dp))
+        Button(onClick = onScan, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
+            Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("اسکن QR فرستنده")
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(status, color = Muted, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, files: List<PickedFile>, progress: Float, status: String, waiting: Boolean, sending: Boolean, connected: Boolean, onCancel: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        if (connected) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF45D483), modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("گوشی دریافت‌کننده متصل شد", color = Color(0xFF45D483), fontWeight = FontWeight.Bold)
+        }
+        Text(if (waiting) "منتظر اسکن گوشی دریافت‌کننده" else if (sending) "در حال ارسال" else "آماده ارسال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        ConnectionQr(ip, pin)
+        Text("گوشی دریافت‌کننده این QR را اسکن کند", color = Muted, fontSize = 12.sp)
+        Text("کد اتصال: $pin", color = Blue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
+        Text("${files.size} مورد • ${formatSize(files.sumOf { it.size.coerceAtLeast(0L) })}", color = Color.White)
+        LinearProgressIndicator(progress = { progress.coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth().height(8.dp), color = Purple)
+        Text("${(progress*100).toInt()}٪", color = Blue)
+        Text(status, color = Muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(18.dp))
+        OutlinedButton(onClick = onCancel) { Text("لغو") }
+    }
+}
+
+@Composable
+private fun TransferProgressPage(modifier: Modifier, title: String, progress: Float, status: String, active: Boolean, connected: Boolean) {
+    Column(modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        if (connected) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF45D483), modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("اتصال به گوشی فرستنده برقرار شد", color = Color(0xFF45D483), fontWeight = FontWeight.Bold)
+        }
+        Icon(Icons.Default.Security, null, tint = Blue, modifier = Modifier.size(54.dp))
+        Spacer(Modifier.height(18.dp))
+        Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(18.dp))
+        Text("${(progress.coerceIn(0f,1f)*100).toInt()}٪", color = Blue, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        LinearProgressIndicator(progress = { progress.coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth().height(9.dp), color = Purple)
+        Spacer(Modifier.height(12.dp))
+        Text(status, color = Muted, textAlign = TextAlign.Center)
+        if (!active && progress >= 1f) Text("انتقال کامل شد", color = Color(0xFF54D98C), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -758,6 +887,86 @@ private fun ConnectionPage(
             }
         }
         StatusCard(status)
+    }
+}
+
+@Composable
+private fun SendSelectionPage(
+    modifier: Modifier, apps: List<InstalledApp>, loading: Boolean, selectedApps: List<InstalledApp>, fileCount: Int,
+    onRefresh: () -> Unit, onToggleApp: (InstalledApp) -> Unit, onPickFiles: () -> Unit, onConfirm: () -> Unit
+) {
+    var section by remember { mutableIntStateOf(0) }
+    Column(modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text("انتخاب موارد ارسالی", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("برنامه‌ها و فایل‌ها را انتخاب کن؛ سپس تأیید را بزن.", color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilterChip(selected = section == 0, onClick = { section = 0 }, label = { Text("برنامه‌ها") })
+            FilterChip(selected = section == 1, onClick = { section = 1 }, label = { Text("فایل‌ها") })
+        }
+        if (section == 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("انتخاب‌شده: ${selectedApps.size}", color = Color.White, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRefresh) { Text("به‌روزرسانی") }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Blue)
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                items(apps, key = { it.packageName }) { app ->
+                    val checked = selectedApps.any { it.packageName == app.packageName }
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                        Row(Modifier.fillMaxWidth().clickable { onToggleApp(app) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Android, null, tint = Color(0xFF8FE3A4))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label, color = Color.White, fontSize = 13.sp)
+                                Text(app.packageName, color = Muted, fontSize = 9.sp, maxLines = 1)
+                            }
+                            Checkbox(checked = checked, onCheckedChange = { onToggleApp(app) })
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                        Icon(Icons.Default.FolderOpen, null, tint = Blue, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("$fileCount فایل انتخاب شده", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("می‌توانی چند فایل را از حافظه گوشی انتخاب کنی.", color = Muted, fontSize = 11.sp)
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = onPickFiles, modifier = Modifier.fillMaxWidth()) { Text("انتخاب فایل‌ها") }
+                    }
+                }
+            }
+        }
+        Button(onClick = onConfirm, modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Purple), shape = RoundedCornerShape(16.dp)) {
+            Icon(Icons.Default.CheckCircle, null); Spacer(Modifier.width(8.dp)); Text("تأیید و ادامه به اسکن")
+        }
+    }
+}
+
+@Composable
+private fun SettingsPage(modifier: Modifier, status: String, onHelp: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(20.dp)) {
+        Text("تنظیمات ShareBox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("اتصال و شبکه", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("برای انتقال محلی، هر دو گوشی باید در یک شبکه باشند یا از Wi-Fi Direct استفاده کنند.", color = Muted, fontSize = 12.sp)
+                TextButton(onClick = onHelp) { Text("راهنمای اتصال") }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("درباره برنامه", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("ShareBox • نسخه 2.7 UI Update", color = Muted, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(status, color = Muted, fontSize = 11.sp)
     }
 }
 
@@ -1187,6 +1396,117 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
     }
 }
 
+
+private suspend fun sendBatchAsServer(
+    context: Context,
+    files: List<PickedFile>,
+    socket: Socket,
+    pin: String,
+    activeSocket: java.util.concurrent.atomic.AtomicReference<Socket?>,
+    onProgress: (Float) -> Unit
+) = withContext(Dispatchers.IO) {
+    activeSocket.set(socket)
+    try {
+        socket.soTimeout = 120000
+        socket.tcpNoDelay = true
+        socket.keepAlive = true
+        val out = DataOutputStream(socket.getOutputStream())
+        val input = DataInputStream(socket.getInputStream())
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val challenge = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val serverKeyPair = createEphemeralKeyPair()
+        out.write(salt)
+        out.write(challenge)
+        out.writeInt(serverKeyPair.public.encoded.size)
+        out.write(serverKeyPair.public.encoded)
+        out.flush()
+        val clientPublicLength = input.readInt()
+        if (clientPublicLength !in 64..256) throw SecurityException("کلید گوشی دریافت‌کننده نامعتبر است")
+        val clientPublicBytes = ByteArray(clientPublicLength)
+        input.readFully(clientPublicBytes)
+        val keys = deriveTransferKeys(pin, salt, agreeSharedSecret(serverKeyPair, decodeEcPublicKey(clientPublicBytes)))
+        val response = ByteArray(32)
+        input.readFully(response)
+        val accepted = MessageDigest.isEqual(response, createChallengeResponse(keys.authKey, challenge))
+        out.writeBoolean(accepted)
+        out.flush()
+        if (!accepted) throw SecurityException("کد اتصال اشتباه است")
+        out.writeInt(files.size)
+        out.flush()
+        val sizes = files.map { file ->
+            if (file.size >= 0) file.size else context.contentResolver.openAssetFileDescriptor(file.uri, "r")?.use { it.length } ?: -1L
+        }
+        if (sizes.any { it < 0L || it > 20_000_000_000L }) throw IllegalStateException("اندازه یکی از فایل‌ها مشخص نیست یا بیش از حد مجاز است")
+        val total = sizes.sum().coerceAtLeast(1L)
+        val contentHashes = files.mapIndexed { index, file -> sha256ContentUri(context, file.uri, sizes[index]) }
+        var sentAll = 0L
+
+        files.forEachIndexed { fileIndex, file ->
+            val size = sizes[fileIndex]
+            val contentHash = contentHashes[fileIndex]
+            val transferId = MessageDigest.getInstance("SHA-256")
+                .digest("${file.uri}|${file.name}|$size|${contentHash.joinToString("") { "%02x".format(it) }}".toByteArray(Charsets.UTF_8))
+                .take(16).joinToString("") { "%02x".format(it) }
+            out.writeUTF(transferId)
+            out.writeUTF(file.name.take(180))
+            out.writeLong(size)
+            out.write(contentHash)
+            out.flush()
+            val offset = input.readLong()
+            if (offset < 0L || offset > size || (offset != size && offset % TRANSFER_CHUNK_SIZE != 0L)) {
+                throw IllegalStateException("نقطه ادامه انتقال در گوشی مقصد معتبر نیست")
+            }
+            sentAll += offset
+            onProgress((sentAll.toFloat() / total).coerceIn(0f, 1f))
+
+            val stream = context.contentResolver.openInputStream(file.uri)
+                ?: throw IllegalStateException("خواندن ${file.name} ممکن نیست")
+            stream.use { source ->
+                skipInputFully(source, offset)
+                var position = offset
+                while (position < size) {
+                    val wanted = minOf(TRANSFER_CHUNK_SIZE.toLong(), size - position).toInt()
+                    val plain = ByteArray(wanted)
+                    var filled = 0
+                    while (filled < wanted) {
+                        val n = source.read(plain, filled, wanted - filled)
+                        if (n < 0) throw IllegalStateException("فایل هنگام ارسال کوتاه‌تر از اندازه اعلام‌شده بود")
+                        filled += n
+                    }
+                    val chunkIndex = position / TRANSFER_CHUNK_SIZE
+                    val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                        init(Cipher.ENCRYPT_MODE, keys.aesKey, GCMParameterSpec(128, iv))
+                        updateAAD("$transferId:$chunkIndex:$position:$wanted".toByteArray(Charsets.UTF_8))
+                    }
+                    val encrypted = cipher.doFinal(plain)
+                    out.writeLong(position)
+                    out.writeInt(wanted)
+                    out.write(iv)
+                    out.writeInt(encrypted.size)
+                    out.write(encrypted)
+                    out.flush()
+                    val acknowledged = input.readLong()
+                    if (acknowledged != position + wanted) throw IllegalStateException("تأیید دریافت قطعه نامعتبر است")
+                    position = acknowledged
+                    sentAll += wanted
+                    onProgress((sentAll.toFloat() / total).coerceIn(0f, 1f))
+                }
+            }
+            out.writeLong(-1L) // end-of-file marker; receiver finalizes the persisted partial file.
+            out.flush()
+            if (!input.readBoolean()) throw IllegalStateException("گوشی مقصد نتوانست فایل را نهایی کند")
+        }
+    } finally {
+        activeSocket.compareAndSet(socket, null)
+        try { socket.close() } catch (_: Exception) {}
+    }
+    } finally {
+        activeSocket.compareAndSet(socket, null)
+        try { socket.close() } catch (_: Exception) {}
+    }
+}
+
 private fun sha256ContentUri(context: Context, uri: Uri, expectedSize: Long): ByteArray {
     val digest = MessageDigest.getInstance("SHA-256")
     var read = 0L
@@ -1356,6 +1676,143 @@ private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: 
         if (!finalized) throw IllegalStateException("فایل کامل دریافت شد اما ذخیره نهایی نشد؛ با اتصال دوباره می‌توان نهایی‌سازی را تکرار کرد")
     }
     names
+}
+
+
+private suspend fun receiveBatchAsClient(
+    context: Context,
+    host: String,
+    pin: String,
+    activeSocket: java.util.concurrent.atomic.AtomicReference<Socket?>,
+    onProgress: (Float, String) -> Unit
+): List<String> = withContext(Dispatchers.IO) {
+    val socket = Socket()
+    activeSocket.set(socket)
+    try {
+        socket.connect(java.net.InetSocketAddress(host, PORT), 15000)
+        socket.soTimeout = 120000
+        socket.tcpNoDelay = true
+        socket.keepAlive = true
+        val input = DataInputStream(socket.getInputStream())
+        val out = DataOutputStream(socket.getOutputStream())
+        val salt = ByteArray(16)
+        val challenge = ByteArray(32)
+        input.readFully(salt)
+        input.readFully(challenge)
+        val serverPublicLength = input.readInt()
+        if (serverPublicLength !in 64..256) throw SecurityException("کلید فرستنده نامعتبر است")
+        val serverPublicBytes = ByteArray(serverPublicLength)
+        input.readFully(serverPublicBytes)
+        val clientKeyPair = createEphemeralKeyPair()
+        val keys = deriveTransferKeys(pin, salt, agreeSharedSecret(clientKeyPair, decodeEcPublicKey(serverPublicBytes)))
+        val clientPublicBytes = clientKeyPair.public.encoded
+        out.writeInt(clientPublicBytes.size)
+        out.write(clientPublicBytes)
+        out.write(createChallengeResponse(keys.authKey, challenge))
+        out.flush()
+        if (!input.readBoolean()) throw SecurityException("کد اتصال اشتباه است")
+    val count = input.readInt()
+    if (count !in 1..100) throw IllegalArgumentException("تعداد فایل‌ها نامعتبر است")
+    val names = mutableListOf<String>()
+    val transferDir = File(context.filesDir, "resumable-transfers").apply { mkdirs() }
+    repeat(count) { index ->
+        val transferId = input.readUTF()
+        if (!transferId.matches(Regex("[a-f0-9]{32}"))) throw IllegalArgumentException("شناسه انتقال نامعتبر است")
+        val rawName = input.readUTF().substringAfterLast('/').substringAfterLast('\\').take(180)
+        val name = rawName.replace(Regex("[\\u0000-\\u001F]"), "_").ifBlank { "ShareBox-file" }
+        val size = input.readLong()
+        if (size < 0L || size > 20_000_000_000L) throw IllegalArgumentException("اندازه فایل نامعتبر است")
+        val expectedHash = ByteArray(32)
+        input.readFully(expectedHash)
+        val partial = File(transferDir, "$transferId.part")
+        val metadata = File(transferDir, "$transferId.meta")
+        if (partial.exists() && (partial.length() > size || (partial.length() != size && partial.length() % TRANSFER_CHUNK_SIZE != 0L))) partial.delete()
+        if (partial.exists() && partial.length() == size && !MessageDigest.isEqual(sha256File(partial), expectedHash)) partial.delete()
+        if (!partial.exists()) partial.createNewFile()
+        // Keep enough metadata to show recoverable transfers after the app is restarted.
+        val properties = java.util.Properties().apply {
+            setProperty("name", name)
+            setProperty("size", size.toString())
+            setProperty("sha256", expectedHash.joinToString("") { "%02x".format(it) })
+        }
+        metadata.outputStream().use { properties.store(it, "ShareBox resumable transfer") }
+        var position = partial.length()
+        out.writeLong(position)
+        out.flush()
+
+        FileOutputStream(partial, true).use { fileOut ->
+            while (true) {
+                val chunkOffset = input.readLong()
+                if (chunkOffset == -1L) break
+                val plainLength = input.readInt()
+                if (chunkOffset != position || plainLength !in 1..TRANSFER_CHUNK_SIZE || position + plainLength > size) {
+                    throw IllegalArgumentException("قطعه دریافتی با نقطه ادامه انتقال سازگار نیست")
+                }
+                val iv = ByteArray(12)
+                input.readFully(iv)
+                val encryptedLength = input.readInt()
+                if (encryptedLength != plainLength + 16) throw IllegalArgumentException("اندازه قطعه رمزنگاری‌شده نامعتبر است")
+                val encrypted = ByteArray(encryptedLength)
+                input.readFully(encrypted)
+                val chunkIndex = position / TRANSFER_CHUNK_SIZE
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                    init(Cipher.DECRYPT_MODE, keys.aesKey, GCMParameterSpec(128, iv))
+                    updateAAD("$transferId:$chunkIndex:$position:$plainLength".toByteArray(Charsets.UTF_8))
+                }
+                val plain = cipher.doFinal(encrypted)
+                if (plain.size != plainLength) throw SecurityException("اعتبار قطعه تأیید نشد")
+                fileOut.write(plain)
+                fileOut.flush()
+                position += plainLength
+                out.writeLong(position)
+                out.flush()
+                onProgress((index + if (size == 0L) 1f else position.toFloat() / size) / count, "دریافت امن فایل ${index + 1} از $count: $name")
+            }
+        }
+
+        val complete = position == size && partial.length() == size
+        if (complete && !MessageDigest.isEqual(sha256File(partial), expectedHash)) {
+            partial.delete()
+            throw SecurityException("بررسی صحت فایل ناموفق بود؛ انتقال را دوباره آغاز کن")
+        }
+        var finalized = false
+        if (complete) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, if (name.endsWith(".apk", true)) "application/vnd.android.package-archive" else "application/octet-stream")
+                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                try {
+                    context.contentResolver.openOutputStream(uri, "w").use { output ->
+                        requireNotNull(output)
+                        FileInputStream(partial).use { it.copyTo(output, 64 * 1024) }
+                        output.flush()
+                    }
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                        context.contentResolver.update(uri, done, null, null)
+                    }
+                    partial.delete()
+                    metadata.delete()
+                    finalized = true
+                    names.add(name)
+                } catch (e: Exception) {
+                    context.contentResolver.delete(uri, null, null)
+                    throw e
+                }
+            }
+        }
+        out.writeBoolean(finalized)
+        out.flush()
+        if (!finalized) throw IllegalStateException("فایل کامل دریافت شد اما ذخیره نهایی نشد؛ با اتصال دوباره می‌توان نهایی‌سازی را تکرار کرد")
+    }
+    names
+    } finally {
+        activeSocket.compareAndSet(socket, null)
+        try { socket.close() } catch (_: Exception) {}
+    }
 }
 
 private data class TransferKeys(val aesKey: SecretKeySpec, val authKey: SecretKeySpec)
