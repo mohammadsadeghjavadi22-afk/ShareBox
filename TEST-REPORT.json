@@ -1,18 +1,20 @@
 {
-  "version": "2.8-role-reversal",
+  "version": "2.9-cleanup",
   "source_changes": [
-    "Sender hosts TCP server after content selection and displays QR with sender IP and one-time PIN.",
-    "Receiver scans sender QR and connects as TCP client.",
-    "New sender-server and receiver-client protocol paths retain ECDH/PBKDF2/HMAC authentication, AES-GCM chunk encryption, per-chunk acknowledgements and SHA-256 final verification.",
-    "Selected app APK sets and selected files are sent through the same transfer queue.",
-    "Transfer progress and cancellation UI added for the new role flow."
+    "Removed a duplicated finally block in sendBatchAsServer that made the Kotlin source syntactically invalid.",
+    "Kept the two-action home screen (Send and Receive) and the bottom navigation limited to Home and Settings.",
+    "Kept sender-host QR generation and receiver QR scanning flow with one-time six-digit PIN.",
+    "Kept multi-select app/file selection and explicit confirmation before sender hosting begins.",
+    "Kept ECDH/PBKDF2/HMAC authentication, AES-GCM chunk encryption, chunk acknowledgements, resumable partial files, and SHA-256 verification.",
+    "Added transferred/total byte display to the sender QR page and current-file received/total byte display to the receiver progress page.",
+    "Updated app versionName to 2.9-cleanup and versionCode to 9."
   ],
-  "not_verified": [
-    "Gradle compilation",
-    "APK build",
-    "Two-device transfer on Wi-Fi/hotspot",
-    "Wi-Fi Direct interoperability and group-owner address routing",
-    "Background lifecycle behavior during process death or screen-off"
-  ],
-  "release_status": "source update only; not release certified"
+  "checks": {
+    "source_archive_extracted": true,
+    "Kotlin_parser_check": "No Kotlin syntax/expecting errors were reported by standalone kotlinc parsing; Android/Compose dependencies were unavailable so full compilation could not be completed.",
+    "gradle_compile": "not run: Gradle executable/wrapper and Android SDK are not installed in this environment",
+    "apk_build": "not run",
+    "two_device_transfer": "not run"
+  },
+  "release_status": "source update only; not build-verified or release-certified"
 }

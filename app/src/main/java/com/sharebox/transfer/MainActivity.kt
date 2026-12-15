@@ -168,6 +168,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var receiverOn by remember { mutableStateOf(TransferRuntime.serverSocket?.isClosed == false) }
     var sending by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
+    var transferredBytes by remember { mutableLongStateOf(0L) }
+    var transferTotalBytes by remember { mutableLongStateOf(0L) }
     var status by remember { mutableStateOf("برای شروع، ارسال یا دریافت را انتخاب کن.") }
     var server by remember { mutableStateOf(TransferRuntime.serverSocket) }
     var senderServer by remember { mutableStateOf<ServerSocket?>(null) }
@@ -303,10 +305,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     scope.launch {
                         sending = true
                         progress = 0f
+                        transferredBytes = 0L
+                        transferTotalBytes = 0L
                         startTransferForeground(context, "در حال دریافت فایل از ShareBox")
                         try {
-                            val received = receiveBatchAsClient(context, scannedIp, scannedPin, activeReceiveSocket) { fraction, message ->
-                                scope.launch(Dispatchers.Main) { receiverConnected = true; progress = fraction; status = message }
+                            val received = receiveBatchAsClient(context, scannedIp, scannedPin, activeReceiveSocket) { fraction, message, currentBytes, currentTotal ->
+                                scope.launch(Dispatchers.Main) { receiverConnected = true; progress = fraction; transferredBytes = currentBytes; transferTotalBytes = currentTotal; status = message }
                             }
                             status = "دریافت ${received.size} فایل کامل شد."
                             history = (received.map { "دریافت: $it" } + history).take(100)
@@ -351,6 +355,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         if (chosen.isEmpty()) { status = "ابتدا حداقل یک فایل یا برنامه انتخاب کن."; return }
         val sessionPin = newPin()
         senderQrPin = sessionPin
+        transferredBytes = 0L
+        transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
         senderQrIp = localIp(context).orEmpty()
         if (senderQrIp.isBlank()) { status = "آدرس شبکه پیدا نشد؛ هر دو گوشی را به یک Wi-Fi یا هات‌اسپات وصل کن."; return }
         try { senderServer?.close() } catch (_: Exception) {}
@@ -372,7 +378,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     progress = 0f
                 }
                 sendBatchAsServer(context, chosen, socket, sessionPin, activeSendSocket) { fraction ->
-                    scope.launch(Dispatchers.Main) { progress = fraction; status = "در حال ارسال فایل‌ها..." }
+                    scope.launch(Dispatchers.Main) { progress = fraction; transferredBytes = (fraction * transferTotalBytes).toLong(); status = "در حال ارسال فایل‌ها..." }
                 }
                 withContext(Dispatchers.Main) {
                     status = "ارسال ${chosen.size} فایل کامل شد."
@@ -506,7 +512,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
                         senderWaiting = false; sending = false; tab = 0
                     })
-                11 -> TransferProgressPage(Modifier.padding(padding), "دریافت", progress, status, sending, receiverConnected)
+                11 -> TransferProgressPage(Modifier.padding(padding), "دریافت", progress, status, sending, receiverConnected, transferredBytes, transferTotalBytes)
                 3 -> AppsPage(Modifier.padding(padding), apps, appsLoading, onRefresh = { loadApps() }, onSendApk = { app ->
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -681,6 +687,8 @@ private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, files: Lis
         Text("${files.size} مورد • ${formatSize(files.sumOf { it.size.coerceAtLeast(0L) })}", color = Color.White)
         LinearProgressIndicator(progress = { progress.coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth().height(8.dp), color = Purple)
         Text("${(progress*100).toInt()}٪", color = Blue)
+        val totalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
+        Text("${formatSize((progress.coerceIn(0f, 1f) * totalBytes).toLong())} از ${formatSize(totalBytes)}", color = Muted, fontSize = 12.sp)
         Text(status, color = Muted, textAlign = TextAlign.Center)
         Spacer(Modifier.height(18.dp))
         OutlinedButton(onClick = onCancel) { Text("لغو") }
@@ -688,7 +696,7 @@ private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, files: Lis
 }
 
 @Composable
-private fun TransferProgressPage(modifier: Modifier, title: String, progress: Float, status: String, active: Boolean, connected: Boolean) {
+private fun TransferProgressPage(modifier: Modifier, title: String, progress: Float, status: String, active: Boolean, connected: Boolean, transferredBytes: Long, totalBytes: Long) {
     Column(modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         if (connected) Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF45D483), modifier = Modifier.size(24.dp))
@@ -701,6 +709,8 @@ private fun TransferProgressPage(modifier: Modifier, title: String, progress: Fl
         Spacer(Modifier.height(18.dp))
         Text("${(progress.coerceIn(0f,1f)*100).toInt()}٪", color = Blue, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         LinearProgressIndicator(progress = { progress.coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth().height(9.dp), color = Purple)
+        Spacer(Modifier.height(8.dp))
+        Text("فایل جاری: ${formatSize(transferredBytes)} از ${formatSize(totalBytes)}", color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(12.dp))
         Text(status, color = Muted, textAlign = TextAlign.Center)
         if (!active && progress >= 1f) Text("انتقال کامل شد", color = Color(0xFF54D98C), fontWeight = FontWeight.Bold)
@@ -1501,10 +1511,6 @@ private suspend fun sendBatchAsServer(
         activeSocket.compareAndSet(socket, null)
         try { socket.close() } catch (_: Exception) {}
     }
-    } finally {
-        activeSocket.compareAndSet(socket, null)
-        try { socket.close() } catch (_: Exception) {}
-    }
 }
 
 private fun sha256ContentUri(context: Context, uri: Uri, expectedSize: Long): ByteArray {
@@ -1684,7 +1690,7 @@ private suspend fun receiveBatchAsClient(
     host: String,
     pin: String,
     activeSocket: java.util.concurrent.atomic.AtomicReference<Socket?>,
-    onProgress: (Float, String) -> Unit
+    onProgress: (Float, String, Long, Long) -> Unit
 ): List<String> = withContext(Dispatchers.IO) {
     val socket = Socket()
     activeSocket.set(socket)
@@ -1766,7 +1772,7 @@ private suspend fun receiveBatchAsClient(
                 position += plainLength
                 out.writeLong(position)
                 out.flush()
-                onProgress((index + if (size == 0L) 1f else position.toFloat() / size) / count, "دریافت امن فایل ${index + 1} از $count: $name")
+                onProgress((index + if (size == 0L) 1f else position.toFloat() / size) / count, "دریافت امن فایل ${index + 1} از $count: $name", position, size)
             }
         }
 
