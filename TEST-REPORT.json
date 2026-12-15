@@ -1,20 +1,19 @@
 {
-  "version": "2.9-cleanup",
+  "version": "2.10-transfer-ui",
   "source_changes": [
-    "Removed a duplicated finally block in sendBatchAsServer that made the Kotlin source syntactically invalid.",
-    "Kept the two-action home screen (Send and Receive) and the bottom navigation limited to Home and Settings.",
-    "Kept sender-host QR generation and receiver QR scanning flow with one-time six-digit PIN.",
-    "Kept multi-select app/file selection and explicit confirmation before sender hosting begins.",
-    "Kept ECDH/PBKDF2/HMAC authentication, AES-GCM chunk encryption, chunk acknowledgements, resumable partial files, and SHA-256 verification.",
-    "Added transferred/total byte display to the sender QR page and current-file received/total byte display to the receiver progress page.",
-    "Updated app versionName to 2.9-cleanup and versionCode to 9."
+    "Replaced the transfer progress bar with a premium circular gradient progress ring inspired by the supplied reference image, including a centered Persian percentage label.",
+    "Applied the circular progress ring to the receiver progress screen and sender QR transfer view.",
+    "Added a dedicated receive-complete screen after all files have been verified and saved to Downloads.",
+    "For received .apk files, the completion screen offers an explicit Install action using Android package installer; ordinary files remain saved in Downloads.",
+    "Kept the two-action home screen and the existing QR pairing, encrypted chunk transfer, verification, and file persistence flow.",
+    "Incremented app versionCode to 10 and versionName to 2.10-transfer-ui."
   ],
   "checks": {
     "source_archive_extracted": true,
-    "Kotlin_parser_check": "No Kotlin syntax/expecting errors were reported by standalone kotlinc parsing; Android/Compose dependencies were unavailable so full compilation could not be completed.",
-    "gradle_compile": "not run: Gradle executable/wrapper and Android SDK are not installed in this environment",
+    "zip_integrity": "pending final archive creation",
+    "gradle_compile": "not run: Gradle wrapper/executable and Android SDK are unavailable in this environment",
     "apk_build": "not run",
     "two_device_transfer": "not run"
   },
-  "release_status": "source update only; not build-verified or release-certified"
+  "release_status": "source update only; APK build and device validation are not certified"
 }

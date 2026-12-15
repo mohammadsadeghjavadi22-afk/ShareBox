@@ -26,6 +26,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.asImageBitmap
@@ -170,6 +174,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var progress by remember { mutableFloatStateOf(0f) }
     var transferredBytes by remember { mutableLongStateOf(0L) }
     var transferTotalBytes by remember { mutableLongStateOf(0L) }
+    var completedReceivedNames by remember { mutableStateOf(emptyList<String>()) }
     var status by remember { mutableStateOf("برای شروع، ارسال یا دریافت را انتخاب کن.") }
     var server by remember { mutableStateOf(TransferRuntime.serverSocket) }
     var senderServer by remember { mutableStateOf<ServerSocket?>(null) }
@@ -315,7 +320,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             status = "دریافت ${received.size} فایل کامل شد."
                             history = (received.map { "دریافت: $it" } + history).take(100)
                             saveHistory(context, history)
+                            completedReceivedNames = received
                             progress = 1f
+                            tab = 12
                         } catch (e: Exception) {
                             status = "دریافت ناموفق: ${e.message ?: "اتصال برقرار نشد"}"
                         } finally {
@@ -513,6 +520,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         senderWaiting = false; sending = false; tab = 0
                     })
                 11 -> TransferProgressPage(Modifier.padding(padding), "دریافت", progress, status, sending, receiverConnected, transferredBytes, transferTotalBytes)
+                12 -> ReceiveCompletePage(Modifier.padding(padding), context, completedReceivedNames, onDone = { tab = 0 }, onFiles = { tab = 5 })
                 3 -> AppsPage(Modifier.padding(padding), apps, appsLoading, onRefresh = { loadApps() }, onSendApk = { app ->
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -685,13 +693,36 @@ private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, files: Lis
         Text("کد اتصال: $pin", color = Blue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
         Text("${files.size} مورد • ${formatSize(files.sumOf { it.size.coerceAtLeast(0L) })}", color = Color.White)
-        LinearProgressIndicator(progress = { progress.coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth().height(8.dp), color = Purple)
-        Text("${(progress*100).toInt()}٪", color = Blue)
         val totalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
+        TransferRing(progress = progress, diameter = 190.dp, stroke = 14.dp)
+        Spacer(Modifier.height(12.dp))
         Text("${formatSize((progress.coerceIn(0f, 1f) * totalBytes).toLong())} از ${formatSize(totalBytes)}", color = Muted, fontSize = 12.sp)
         Text(status, color = Muted, textAlign = TextAlign.Center)
         Spacer(Modifier.height(18.dp))
         OutlinedButton(onClick = onCancel) { Text("لغو") }
+    }
+}
+
+@Composable
+private fun TransferRing(progress: Float, diameter: androidx.compose.ui.unit.Dp = 220.dp, stroke: androidx.compose.ui.unit.Dp = 17.dp) {
+    val value = progress.coerceIn(0f, 1f)
+    Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val sw = stroke.toPx()
+            val inset = sw / 2f
+            val arcSize = Size(size.width - sw, size.height - sw)
+            drawArc(color = Color(0xFF142344), startAngle = -90f, sweepAngle = 360f, useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
+                style = Stroke(width = sw, cap = StrokeCap.Round))
+            if (value > 0f) drawArc(brush = Brush.sweepGradient(listOf(Color(0xFF00D4E8), Color(0xFF168BFF), Color(0xFF315BFF), Color(0xFF00D4E8))),
+                startAngle = -90f, sweepAngle = 360f * value, useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
+                style = Stroke(width = sw, cap = StrokeCap.Round))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("${(value * 100).toInt()}٪", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+            Text("پیشرفت انتقال", color = Muted, fontSize = 11.sp)
+        }
     }
 }
 
@@ -701,19 +732,89 @@ private fun TransferProgressPage(modifier: Modifier, title: String, progress: Fl
         if (connected) Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF45D483), modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(8.dp))
-            Text("اتصال به گوشی فرستنده برقرار شد", color = Color(0xFF45D483), fontWeight = FontWeight.Bold)
+            Text("اتصال امن برقرار شد", color = Color(0xFF45D483), fontWeight = FontWeight.Bold)
         }
-        Icon(Icons.Default.Security, null, tint = Blue, modifier = Modifier.size(54.dp))
         Spacer(Modifier.height(18.dp))
-        Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(18.dp))
-        Text("${(progress.coerceIn(0f,1f)*100).toInt()}٪", color = Blue, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        LinearProgressIndicator(progress = { progress.coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth().height(9.dp), color = Purple)
-        Spacer(Modifier.height(8.dp))
-        Text("فایل جاری: ${formatSize(transferredBytes)} از ${formatSize(totalBytes)}", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(12.dp))
+        Text(if (active) "در حال $title" else title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(22.dp))
+        TransferRing(progress = progress)
+        Spacer(Modifier.height(24.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("حجم انتقال‌یافته", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(5.dp))
+                Text("${formatSize(transferredBytes)}  از  ${formatSize(totalBytes)}", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
         Text(status, color = Muted, textAlign = TextAlign.Center)
         if (!active && progress >= 1f) Text("انتقال کامل شد", color = Color(0xFF54D98C), fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ReceiveCompletePage(modifier: Modifier, context: Context, names: List<String>, onDone: () -> Unit, onFiles: () -> Unit) {
+    val apkNames = names.filter { it.endsWith(".apk", ignoreCase = true) }
+    var apkUris by remember { mutableStateOf<Map<String, Uri>>(emptyMap()) }
+    LaunchedEffect(names) {
+        withContext(Dispatchers.IO) {
+            val found = mutableMapOf<String, Uri>()
+            if (Build.VERSION.SDK_INT >= 29 && names.isNotEmpty()) {
+                val projection = arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME)
+                context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, null, null, "${MediaStore.Downloads.DATE_ADDED} DESC")?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(nameCol) ?: continue
+                        if (name in apkNames && name !in found) found[name] = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(idCol).toString())
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) { apkUris = found }
+        }
+    }
+    Column(modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.size(92.dp).clip(CircleShape).background(Color(0xFF123D31)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF55E39A), modifier = Modifier.size(58.dp))
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("دریافت کامل شد", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.height(8.dp))
+        Text("${names.size} مورد با موفقیت دریافت و در پوشه دانلودها ذخیره شد.", color = Muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(18.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                names.take(6).forEach { name ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (name.endsWith(".apk", true)) Icons.Default.Android else Icons.Default.InsertDriveFile, null, tint = Blue)
+                        Spacer(Modifier.width(9.dp))
+                        Text(name, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    }
+                }
+                if (names.size > 6) Text("و ${names.size - 6} فایل دیگر...", color = Muted, fontSize = 11.sp)
+            }
+        }
+        if (apkNames.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            apkNames.forEach { apk ->
+                Button(onClick = {
+                    val uri = apkUris[apk]
+                    if (uri != null) {
+                        try { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        catch (_: Exception) { android.widget.Toast.makeText(context, "بازکردن نصب‌کننده ممکن نشد", android.widget.Toast.LENGTH_LONG).show() }
+                    } else android.widget.Toast.makeText(context, "فایل APK پیدا نشد؛ از پوشه دانلودها بازش کن.", android.widget.Toast.LENGTH_LONG).show()
+                }, enabled = apkUris.containsKey(apk), modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF168A65)), shape = RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Default.InstallMobile, null); Spacer(Modifier.width(8.dp)); Text("نصب برنامه  •  ${apk}", maxLines = 1)
+                }
+            }
+            Text("نصب فقط با تأیید خودتان و مجوز نصب برنامه‌های ناشناس اندروید انجام می‌شود.", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center)
+        } else {
+            Spacer(Modifier.height(10.dp))
+            Text("فایل‌ها در پوشه Downloads گوشی ذخیره شده‌اند.", color = Color(0xFF55E39A), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(20.dp))
+        OutlinedButton(onClick = onFiles, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp)) { Text("مشاهده فایل‌های دریافتی") }
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Purple), shape = RoundedCornerShape(15.dp)) { Text("بازگشت به خانه") }
     }
 }
 
