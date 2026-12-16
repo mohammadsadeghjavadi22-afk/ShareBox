@@ -1,12 +1,11 @@
 {
-  "version": "2.13-wifi-direct-qr",
+  "version": "2.14-separated-transfer-ui",
   "source_checks": {
-    "sender_qr_generated_without_ip": true,
-    "qr_contains_pin_and_device_name": true,
-    "qr_scan_can_trigger_wifi_direct_discovery": true,
-    "receiver_uses_group_owner_ip_after_connection": true,
-    "tcp_connection_retry_added": true,
-    "nearby_search_uses_android_wifi_direct_discover_peers": true
+    "sender_qr_screen_has_no_transfer_progress": true,
+    "sender_navigates_to_separate_transfer_screen_after_connection": true,
+    "sender_transfer_screen_shows_progress_and_transferred_bytes": true,
+    "app_selection_shows_installed_app_icons": true,
+    "wifi_direct_qr_discovery_logic_preserved": true
   },
   "archive_integrity": "pending final packaging",
   "apk_build": "not_run: Gradle/Android SDK unavailable",

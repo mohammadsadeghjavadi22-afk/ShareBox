@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.rotate
@@ -237,7 +239,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 withContext(Dispatchers.Main) {
                     senderWaiting = false; senderConnected = true
                     status = "گوشی دریافت‌کننده متصل شد؛ در حال ارسال..."
-                    sending = true; progress = 0f
+                    sending = true; progress = 0f; transferredBytes = 0L
+                    tab = 14 // QR screen ends here; transfer has its own screen.
                 }
                 sendBatchAsServer(context, chosen, socket, sessionPin, activeSendSocket) { fraction ->
                     scope.launch(Dispatchers.Main) {
@@ -603,14 +606,14 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 )
                 2 -> ReceiverScanPage(Modifier.padding(padding), status,
                     onScan = { qrScanner.launch(ScanOptions().setPrompt("پس از اتصال Wi-Fi Direct، QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
-                10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, senderDeviceName, files, progress, status,
-                    waiting = senderWaiting, sending = sending, connected = senderConnected,
-                    onCancel = {
+                10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, senderDeviceName, files,
+                    waiting = senderWaiting, onCancel = {
                         try { senderServer?.close() } catch (_: Exception) {}
                         try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
                         senderWaiting = false; sending = false; tab = 0
                     })
                 11 -> TransferProgressPage(Modifier.padding(padding), "دریافت", progress, status, sending, receiverConnected, transferredBytes, transferTotalBytes)
+                14 -> TransferProgressPage(Modifier.padding(padding), "ارسال", progress, status, sending, senderConnected, transferredBytes, transferTotalBytes)
                 12 -> ReceiveCompletePage(Modifier.padding(padding), context, completedReceivedNames, onDone = { tab = 0 }, onFiles = { tab = 5 })
                 3 -> AppsPage(Modifier.padding(padding), apps, appsLoading, onRefresh = { loadApps() }, onSendApk = { app ->
                     scope.launch(Dispatchers.IO) {
@@ -823,14 +826,9 @@ private fun ReceiverScanPage(modifier: Modifier, status: String, onScan: () -> U
 }
 
 @Composable
-private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, deviceName: String, files: List<PickedFile>, progress: Float, status: String, waiting: Boolean, sending: Boolean, connected: Boolean, onCancel: () -> Unit) {
+private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, deviceName: String, files: List<PickedFile>, waiting: Boolean, onCancel: () -> Unit) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        if (connected) Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF45D483), modifier = Modifier.size(24.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("گوشی دریافت‌کننده متصل شد", color = Color(0xFF45D483), fontWeight = FontWeight.Bold)
-        }
-        Text(if (waiting) "منتظر اتصال گوشی دریافت‌کننده" else if (sending) "در حال ارسال" else "آماده ارسال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(if (waiting) "منتظر اتصال گوشی دریافت‌کننده" else "آماده اتصال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("نام گوشی: $deviceName", color = Blue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(14.dp))
         ConnectionQr(ip, pin, deviceName)
@@ -838,11 +836,8 @@ private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, deviceName
         Text("کد اتصال: $pin", color = Blue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
         Text("${files.size} مورد • ${formatSize(files.sumOf { it.size.coerceAtLeast(0L) })}", color = Color.White)
-        val totalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
-        TransferRing(progress = progress, diameter = 190.dp, stroke = 14.dp)
-        Spacer(Modifier.height(12.dp))
-        Text("${formatSize((progress.coerceIn(0f, 1f) * totalBytes).toLong())} از ${formatSize(totalBytes)}", color = Muted, fontSize = 12.sp)
-        Text(status, color = Muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(18.dp))
+        Text("پس از اتصال، صفحه انتقال به‌صورت جداگانه نمایش داده می‌شود.", color = Muted, textAlign = TextAlign.Center, fontSize = 12.sp)
         Spacer(Modifier.height(18.dp))
         OutlinedButton(onClick = onCancel) { Text("لغو") }
     }
@@ -1129,6 +1124,7 @@ private fun SendSelectionPage(
     onRefresh: () -> Unit, onToggleApp: (InstalledApp) -> Unit, onPickFiles: () -> Unit, onConfirm: () -> Unit
 ) {
     var section by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text("انتخاب موارد ارسالی", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("برنامه‌ها و فایل‌ها را انتخاب کن؛ سپس تأیید را بزن.", color = Muted, fontSize = 12.sp)
@@ -1148,7 +1144,14 @@ private fun SendSelectionPage(
                     val checked = selectedApps.any { it.packageName == app.packageName }
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
                         Row(Modifier.fillMaxWidth().clickable { onToggleApp(app) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Android, null, tint = Color(0xFF8FE3A4))
+                            val appIcon = remember(app.packageName) {
+                                runCatching { context.packageManager.getApplicationIcon(app.packageName).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+                            }
+                            if (appIcon != null) {
+                                Image(bitmap = appIcon, contentDescription = app.label, modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)))
+                            } else {
+                                Icon(Icons.Default.Android, null, tint = Color(0xFF8FE3A4), modifier = Modifier.size(42.dp))
+                            }
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(app.label, color = Color.White, fontSize = 13.sp)
