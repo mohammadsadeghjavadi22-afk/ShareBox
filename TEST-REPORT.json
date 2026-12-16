@@ -1,14 +1,13 @@
 {
-  "version": "2.16-instant-qr",
+  "version": "2.18-instant-scan-prep",
   "static_checks": {
-    "qr_scan_waits_for_wifi_direct_before_tcp": true,
-    "p2p_peer_match_has_single_peer_fallback": true,
-    "peer_cache_requested_after_discovery_start": true,
-    "tcp_retry_uses_fresh_socket_per_attempt": true
+    "selection_returns_to_scan_screen_before_apk_packaging": true,
+    "apk_packaging_runs_on_io_dispatcher": true,
+    "apk_recompression_disabled_for_faster_packaging": true,
+    "direct_send_waits_asynchronously_for_preparation": true,
+    "preparation_flag_cleared_after_packaging": true
   },
-  "apk_build": "not_run: Android SDK and Gradle unavailable",
+  "apk_build": "not_run: Android Gradle build environment unavailable",
   "two_device_test": "not_run: physical Android devices unavailable",
-  "build": "not_run_no_android_sdk_or_gradle",
-  "device_transfer_test": "not_run",
-  "notes": "QR-first flow, async APK preparation, and 1 MiB chunks updated; requires two-device validation."
+  "notes": "User can open the scan screen immediately after confirming selected apps. APK bundling continues in background; if Wi-Fi Direct connects first, sending waits asynchronously for prepared files."
 }

@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.16-instant-qr"
+        versionCode = 18
+        versionName = "2.18-instant-scan-prep"
     }
     buildFeatures { compose = true }
     compileOptions {

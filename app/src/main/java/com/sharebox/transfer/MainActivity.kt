@@ -334,12 +334,19 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         if (sending || host.isBlank() || sessionPin.length != 6) return
         ip = host
         pin = sessionPin
-        tab = 14
         senderConnected = false
-        val chosen = files.toList()
-        if (chosen.isEmpty()) { status = "ابتدا فایل یا برنامه انتخاب کن."; tab = 9; return }
-        transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
+        // The QR scan and Wi-Fi Direct negotiation may finish before APK packaging.
+        // Wait asynchronously here instead of blocking the selection/scan screen.
         scope.launch {
+            while (senderPreparationPending) delay(100)
+            val chosen = files.toList()
+            if (chosen.isEmpty()) {
+                status = "فایل یا بسته برنامه‌ای برای ارسال آماده نیست. دوباره انتخاب کن."
+                tab = 9
+                return@launch
+            }
+            tab = 14
+            transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
             sending = true; progress = 0f; transferredBytes = 0L
             startTransferForeground(context, "در حال ارسال فایل به گوشی مقصد")
             try {
@@ -660,6 +667,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                                 tab = 1
                                 status = "آماده ارسال؛ QR گوشی دریافت‌کننده را اسکن کن."
                             } else {
+                                // Move to the scan screen immediately. APK bundling continues in IO,
+                                // while the user can already scan the receiver's QR code.
+                                senderPreparationPending = true
+                                tab = 1
+                                status = "اسکن QR آزاد است؛ برنامه‌ها هم‌زمان در پس‌زمینه آماده می‌شوند..."
                                 scope.launch(Dispatchers.IO) {
                                     val generated = mutableListOf<PickedFile>()
                                     chosenApps.forEach { app ->
@@ -668,6 +680,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                                             val safeName = app.label.replace(Regex("[^A-Za-z0-9آ-ی._-]"), "_").take(50).ifBlank { "app" }
                                             val bundle = File(exportDir, "$safeName-apk-set.zip")
                                             java.util.zip.ZipOutputStream(bundle.outputStream().buffered()).use { zip ->
+                                                // APK files are already ZIP-compressed; avoid spending CPU recompressing them.
+                                                zip.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
                                                 app.sourcePaths.forEachIndexed { index, path ->
                                                     val source = File(path)
                                                     val entryName = if (index == 0) "base.apk" else "split_${index}_${source.name}.apk"
@@ -687,8 +701,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                                         files = (files + generated).distinctBy { it.uri.toString() }
                                         selectedApps.clear()
                                         transferTotalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
-                                        tab = 1
-                                        status = if (generated.isEmpty()) "آماده‌سازی برنامه ناموفق بود؛ برنامه را دوباره انتخاب کن." else "برنامه‌ها آماده‌اند؛ QR گوشی دریافت‌کننده را اسکن کن."
+                                        senderPreparationPending = false
+                                        status = if (generated.isEmpty()) "آماده‌سازی برنامه ناموفق بود؛ برنامه را دوباره انتخاب کن." else "برنامه‌ها آماده‌اند؛ اگر QR را اسکن کرده‌ای انتقال شروع می‌شود."
                                     }
                                 }
                             }
