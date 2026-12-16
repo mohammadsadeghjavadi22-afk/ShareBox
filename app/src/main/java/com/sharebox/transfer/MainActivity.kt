@@ -186,6 +186,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var selectedSenderName by remember { mutableStateOf("") }
     var senderWaiting by remember { mutableStateOf(false) }
     var senderServerStarted by remember { mutableStateOf(false) }
+    var senderPreparationPending by remember { mutableStateOf(false) }
     var senderConnected by remember { mutableStateOf(false) }
     var receiverConnected by remember { mutableStateOf(false) }
     var pendingDirectPin by remember { mutableStateOf("") }
@@ -222,21 +223,32 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
 
     // Starts the authenticated TCP transfer server after Wi-Fi Direct forms a group.
     fun launchSenderServer(groupOwnerIp: String) {
+        // QR can be shown before Wi-Fi Direct finishes negotiating. Bind the TCP
+        // listener immediately on all interfaces; the P2P address is filled in later.
+        if (groupOwnerIp.isNotBlank()) {
+            senderQrIp = groupOwnerIp
+            ip = groupOwnerIp
+            TransferRuntime.receiverIp = groupOwnerIp
+        }
         if (senderServerStarted) return
         senderServerStarted = true
-        senderQrIp = groupOwnerIp
-        ip = groupOwnerIp
-        TransferRuntime.receiverIp = groupOwnerIp
-        val chosen = files.toList()
         val sessionPin = senderQrPin
         TransferRuntime.scope.launch {
             var serverSocket: ServerSocket? = null
             try {
                 serverSocket = ServerSocket(PORT)
                 senderServer = serverSocket
-                withContext(Dispatchers.Main) { status = "اتصال مستقیم آماده است؛ گوشی دریافت‌کننده را پیدا و QR را اسکن کند." }
+                withContext(Dispatchers.Main) { status = "کد QR آماده است؛ گوشی دریافت‌کننده می‌تواند همین حالا آن را اسکن کند." }
                 val socket = serverSocket.accept()
+                // For app sharing, APK packaging runs in parallel with QR display.
+                // Do not start the transfer until the selected app bundles are ready.
                 withContext(Dispatchers.Main) {
+                    while (senderPreparationPending) delay(80)
+                }
+                val chosen = withContext(Dispatchers.Main) { files.toList() }
+                if (chosen.isEmpty()) throw IllegalStateException("فایل یا بسته برنامه‌ای برای ارسال آماده نیست")
+                withContext(Dispatchers.Main) {
+                    transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
                     senderWaiting = false; senderConnected = true
                     status = "گوشی دریافت‌کننده متصل شد؛ در حال ارسال..."
                     sending = true; progress = 0f; transferredBytes = 0L
@@ -335,7 +347,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
     LaunchedEffect(wifiDirectPeers.map { it.deviceAddress }, pendingDirectPin, pendingDirectDevice) {
         if (pendingDirectPin.length == 6 && !pendingDirectConnectRequested) {
-            val match = wifiDirectPeers.firstOrNull { pendingDirectDevice.isBlank() || it.deviceName.equals(pendingDirectDevice, true) }
+            val exactMatch = wifiDirectPeers.firstOrNull {
+                pendingDirectDevice.isNotBlank() && it.deviceName.equals(pendingDirectDevice, ignoreCase = true)
+            }
+            // Some Android builds expose a P2P name different from Build.MODEL.
+            // Auto-connect only on an exact match or when there is exactly one peer.
+            val match = exactMatch ?: wifiDirectPeers.singleOrNull()
             if (match != null) {
                 pendingDirectConnectRequested = true
                 selectedSenderName = match.deviceName.ifBlank { "گوشی ShareBox" }
@@ -422,30 +439,20 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val scannedPin = scanned.getQueryParameter("pin").orEmpty()
                 val scannedDevice = scanned.getQueryParameter("device").orEmpty()
                 if (scanned.scheme == "sharebox" && scannedPin.length == 6) {
-                    if (scannedIp.isNotBlank()) {
+                    val existingOwnerIp = if (wifiDirectInfo?.groupFormed == true) wifiDirectInfo?.groupOwnerAddress?.hostAddress.orEmpty() else ""
+                    receiverTransferStarted = false
+                    if (existingOwnerIp.isNotBlank()) {
                         pendingDirectPin = ""
-                        pendingDirectConnectRequested = false
-                        receiverTransferStarted = false
-                        beginDirectReceive(scannedIp, scannedPin)
+                        beginDirectReceive(existingOwnerIp, scannedPin)
                     } else {
-                        val existingOwnerIp = if (wifiDirectInfo?.groupFormed == true) wifiDirectInfo?.groupOwnerAddress?.hostAddress.orEmpty() else ""
-                        if (existingOwnerIp.isNotBlank()) {
-                            beginDirectReceive(existingOwnerIp, scannedPin)
-                        } else {
-                            pendingDirectPin = scannedPin
-                            pendingDirectDevice = scannedDevice
-                            pendingDirectConnectRequested = false
-                            receiverTransferStarted = false
-                            status = "QR گوشی ${scannedDevice.ifBlank { "فرستنده" }} خوانده شد؛ در حال پیدا کردن و اتصال به همان گوشی..."
-                            tab = 13
-                            discoverWifiDirect()
-                            val match = wifiDirectPeers.firstOrNull { scannedDevice.isBlank() || it.deviceName.equals(scannedDevice, true) }
-                            if (match != null && !pendingDirectConnectRequested) {
-                                pendingDirectConnectRequested = true
-                                selectedSenderName = match.deviceName.ifBlank { "گوشی ShareBox" }
-                                wifiDirectController.connect(match)
-                            }
-                        }
+                        // The QR's IP belongs to the Wi-Fi Direct group. It is not reachable
+                        // until P2P negotiation has completed, so always connect first.
+                        pendingDirectPin = scannedPin
+                        pendingDirectDevice = scannedDevice
+                        pendingDirectConnectRequested = false
+                        status = "QR خوانده شد؛ ابتدا اتصال مستقیم Wi-Fi گوشی‌ها برقرار می‌شود..."
+                        tab = 13
+                        discoverWifiDirect()
                     }
                 } else status = "QR معتبر ShareBox نیست."
             } catch (_: Exception) { status = "خواندن QR ناموفق بود." }
@@ -474,9 +481,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
 
 
-    fun startSenderHost() {
+    fun startSenderHost(allowPreparingApps: Boolean = false) {
         val chosen = files.toList()
-        if (chosen.isEmpty()) { status = "ابتدا حداقل یک فایل یا برنامه انتخاب کن."; return }
+        if (chosen.isEmpty() && !allowPreparingApps) { status = "ابتدا حداقل یک فایل یا برنامه انتخاب کن."; return }
         senderQrPin = newPin()
         senderDeviceName = Build.MODEL.ifBlank { "گوشی فرستنده" }
         transferredBytes = 0L
@@ -486,7 +493,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         senderWaiting = true
         senderConnected = false
         senderQrIp = ""
+        senderPreparationPending = allowPreparingApps
         tab = 10
+        // Start listening and render the QR immediately; Wi-Fi Direct negotiation
+        // continues in parallel and updates the address when the group is formed.
+        launchSenderServer("")
         startTransferForeground(context, "ShareBox آماده اتصال مستقیم است")
         wifiPermissionPurpose = "sender"
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
@@ -546,6 +557,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             if (chosenApps.isEmpty()) {
                                 startSenderHost()
                             } else {
+                                startSenderHost(allowPreparingApps = true)
                                 scope.launch(Dispatchers.IO) {
                                     val generated = mutableListOf<PickedFile>()
                                     chosenApps.forEach { app ->
@@ -572,7 +584,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                                     withContext(Dispatchers.Main) {
                                         files = (files + generated).distinctBy { it.uri.toString() }
                                         selectedApps.clear()
-                                        startSenderHost()
+                                        senderPreparationPending = false
+                                        transferTotalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
+                                        status = if (generated.isEmpty()) "آماده‌سازی برنامه ناموفق بود؛ برنامه را دوباره انتخاب کن." else "QR از ابتدا نمایش داده شد؛ بسته برنامه برای انتقال آماده است."
                                     }
                                 }
                             }
@@ -652,7 +666,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 13 -> NearbySearchPage(
                     Modifier.padding(padding), wifiDirectPeers.toList(), status, selectedSenderName,
                     onRefresh = { discoverWifiDirect() },
-                    onConnect = { device -> selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }; wifiDirectController.connect(device) },
+                    onConnect = { device -> pendingDirectConnectRequested = true; selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }; wifiDirectController.connect(device) },
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
                     onBack = { tab = 6 }
                 )
@@ -1537,7 +1551,7 @@ private fun stopTransferForeground(context: Context) {
     try { context.stopService(Intent(context, TransferForegroundService::class.java)) } catch (_: Exception) { }
 }
 
-private const val TRANSFER_CHUNK_SIZE = 256 * 1024
+private const val TRANSFER_CHUNK_SIZE = 1024 * 1024
 
 private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: String, pin: String, activeSocket: java.util.concurrent.atomic.AtomicReference<Socket?>, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
     val socket = Socket()
@@ -1576,6 +1590,7 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
         val total = sizes.sum().coerceAtLeast(1L)
         val contentHashes = files.mapIndexed { index, file -> sha256ContentUri(context, file.uri, sizes[index]) }
         var sentAll = 0L
+        val chunkRandom = SecureRandom()
 
         files.forEachIndexed { fileIndex, file ->
             val size = sizes[fileIndex]
@@ -1610,7 +1625,7 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
                         filled += n
                     }
                     val chunkIndex = position / TRANSFER_CHUNK_SIZE
-                    val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+                    val iv = ByteArray(12).also { chunkRandom.nextBytes(it) }
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
                         init(Cipher.ENCRYPT_MODE, keys.aesKey, GCMParameterSpec(128, iv))
                         updateAAD("$transferId:$chunkIndex:$position:$wanted".toByteArray(Charsets.UTF_8))
@@ -1683,6 +1698,7 @@ private suspend fun sendBatchAsServer(
         val total = sizes.sum().coerceAtLeast(1L)
         val contentHashes = files.mapIndexed { index, file -> sha256ContentUri(context, file.uri, sizes[index]) }
         var sentAll = 0L
+        val chunkRandom = SecureRandom()
 
         files.forEachIndexed { fileIndex, file ->
             val size = sizes[fileIndex]
@@ -1717,7 +1733,7 @@ private suspend fun sendBatchAsServer(
                         filled += n
                     }
                     val chunkIndex = position / TRANSFER_CHUNK_SIZE
-                    val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+                    val iv = ByteArray(12).also { chunkRandom.nextBytes(it) }
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
                         init(Cipher.ENCRYPT_MODE, keys.aesKey, GCMParameterSpec(128, iv))
                         updateAAD("$transferId:$chunkIndex:$position:$wanted".toByteArray(Charsets.UTF_8))
@@ -1925,28 +1941,32 @@ private suspend fun receiveBatchAsClient(
     activeSocket: java.util.concurrent.atomic.AtomicReference<Socket?>,
     onProgress: (Float, String, Long, Long) -> Unit
 ): List<String> = withContext(Dispatchers.IO) {
-    val socket = Socket()
-    activeSocket.set(socket)
+    var socket: Socket? = null
     try {
-        var connected = false
+        var connectedSocket: Socket? = null
         var lastConnectError: Exception? = null
         repeat(24) {
-            if (!connected) {
+            if (connectedSocket == null) {
+                val attempt = Socket()
+                activeSocket.set(attempt)
                 try {
-                    socket.connect(java.net.InetSocketAddress(host, PORT), 2500)
-                    connected = true
+                    attempt.connect(java.net.InetSocketAddress(host, PORT), 2500)
+                    connectedSocket = attempt
                 } catch (e: Exception) {
                     lastConnectError = e
+                    activeSocket.compareAndSet(attempt, null)
+                    try { attempt.close() } catch (_: Exception) {}
                     kotlinx.coroutines.delay(500)
                 }
             }
         }
-        if (!connected) throw (lastConnectError ?: java.net.ConnectException("اتصال به فرستنده برقرار نشد"))
-        socket.soTimeout = 120000
-        socket.tcpNoDelay = true
-        socket.keepAlive = true
-        val input = DataInputStream(socket.getInputStream())
-        val out = DataOutputStream(socket.getOutputStream())
+        val transferSocket = connectedSocket ?: throw (lastConnectError ?: java.net.ConnectException("اتصال به فرستنده برقرار نشد"))
+        socket = transferSocket
+        transferSocket.soTimeout = 120000
+        transferSocket.tcpNoDelay = true
+        transferSocket.keepAlive = true
+        val input = DataInputStream(transferSocket.getInputStream())
+        val out = DataOutputStream(transferSocket.getOutputStream())
         val salt = ByteArray(16)
         val challenge = ByteArray(32)
         input.readFully(salt)
@@ -2062,8 +2082,7 @@ private suspend fun receiveBatchAsClient(
     }
     names
     } finally {
-        activeSocket.compareAndSet(socket, null)
-        try { socket.close() } catch (_: Exception) {}
+        socket?.let { activeSocket.compareAndSet(it, null); try { it.close() } catch (_: Exception) {} }
     }
 }
 

@@ -10,6 +10,7 @@ import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -59,19 +60,46 @@ class WifiDirectController(
     }
 
     fun discover() {
-        if (!hasPermission()) {
-            onStatus("برای Wi-Fi Direct باید مجوز دستگاه‌های نزدیک را تأیید کنی.")
+        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)) {
+            onStatus("این گوشی از Wi-Fi Direct پشتیبانی نمی‌کند؛ هر دو گوشی باید Wi-Fi Direct داشته باشند.")
             return
         }
+        if (!hasPermission()) {
+            onStatus("مجوز دستگاه‌های نزدیک برای جست‌وجوی گوشی‌ها لازم است.")
+            return
+        }
+        if (Build.VERSION.SDK_INT <= 32) {
+            val location = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            if (!location.isLocationEnabled) {
+                onStatus("برای پیدا کردن گوشی‌ها در این نسخه اندروید، موقعیت مکانی گوشی را روشن کن.")
+                return
+            }
+        }
         manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { onStatus("جست‌وجوی دستگاه‌های Wi-Fi Direct شروع شد…") }
-            override fun onFailure(reason: Int) { onStatus("شروع جست‌وجو ناموفق بود (کد $reason). Wi-Fi و مجوزها را بررسی کن.") }
+            override fun onSuccess() {
+                onStatus("جست‌وجوی Wi-Fi Direct شروع شد؛ چند لحظه صبر کن…")
+                // Fetch the current cache immediately as well as listening for peer-change broadcasts.
+                refreshPeers()
+            }
+            override fun onFailure(reason: Int) {
+                val detail = when (reason) {
+                    WifiP2pManager.BUSY -> "سیستم Wi-Fi مشغول است؛ Wi-Fi را یک‌بار خاموش و روشن کن."
+                    WifiP2pManager.ERROR -> "خطای داخلی Wi-Fi Direct رخ داد."
+                    WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی از Wi-Fi Direct پشتیبانی نمی‌کند."
+                    else -> "کد خطا: $reason"
+                }
+                onStatus("جست‌وجوی گوشی ناموفق بود. $detail")
+            }
         })
     }
 
     fun refreshPeers() {
         if (!hasPermission()) return
-        manager.requestPeers(channel) { list -> onPeers(list.deviceList.toList()) }
+        manager.requestPeers(channel) { list ->
+            val peers = list.deviceList.toList()
+            onPeers(peers)
+            if (peers.isNotEmpty()) onStatus("${peers.size} گوشی نزدیک پیدا شد.")
+        }
     }
 
     fun connect(device: WifiP2pDevice) {

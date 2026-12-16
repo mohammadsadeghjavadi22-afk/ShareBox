@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.14-separated-transfer-ui"
+        versionCode = 16
+        versionName = "2.16-instant-qr"
     }
     buildFeatures { compose = true }
     compileOptions {

@@ -1,13 +1,14 @@
 {
-  "version": "2.14-separated-transfer-ui",
-  "source_checks": {
-    "sender_qr_screen_has_no_transfer_progress": true,
-    "sender_navigates_to_separate_transfer_screen_after_connection": true,
-    "sender_transfer_screen_shows_progress_and_transferred_bytes": true,
-    "app_selection_shows_installed_app_icons": true,
-    "wifi_direct_qr_discovery_logic_preserved": true
+  "version": "2.16-instant-qr",
+  "static_checks": {
+    "qr_scan_waits_for_wifi_direct_before_tcp": true,
+    "p2p_peer_match_has_single_peer_fallback": true,
+    "peer_cache_requested_after_discovery_start": true,
+    "tcp_retry_uses_fresh_socket_per_attempt": true
   },
-  "archive_integrity": "pending final packaging",
-  "apk_build": "not_run: Gradle/Android SDK unavailable",
-  "two_device_test": "not_run"
+  "apk_build": "not_run: Android SDK and Gradle unavailable",
+  "two_device_test": "not_run: physical Android devices unavailable",
+  "build": "not_run_no_android_sdk_or_gradle",
+  "device_transfer_test": "not_run",
+  "notes": "QR-first flow, async APK preparation, and 1 MiB chunks updated; requires two-device validation."
 }
