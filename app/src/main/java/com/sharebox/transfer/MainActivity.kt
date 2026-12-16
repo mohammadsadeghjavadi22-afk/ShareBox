@@ -352,6 +352,44 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         }
     }
 
+    fun beginDirectSend(host: String, sessionPin: String) {
+        if (sending || host.isBlank() || sessionPin.length != 6) return
+        ip = host
+        pin = sessionPin
+        senderConnected = false
+        // The QR scan and Wi-Fi Direct negotiation may finish before APK packaging.
+        // Wait asynchronously here instead of blocking the selection/scan screen.
+        scope.launch {
+            while (senderPreparationPending) delay(100)
+            val chosen = files.toList()
+            if (chosen.isEmpty()) {
+                status = "فایل یا بسته برنامه‌ای برای ارسال آماده نیست. دوباره انتخاب کن."
+                tab = 9
+                return@launch
+            }
+            tab = 14
+            transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
+            sending = true; progress = 0f; transferredBytes = 0L
+            startTransferForeground(context, "در حال ارسال فایل به گوشی مقصد")
+            try {
+                sendBatch(context, chosen, host, sessionPin, activeSendSocket) { fraction ->
+                    scope.launch(Dispatchers.Main) {
+                        senderConnected = true
+                        progress = fraction
+                        transferredBytes = (fraction * transferTotalBytes).toLong()
+                        status = "در حال ارسال فایل‌ها..."
+                    }
+                }
+                status = "ارسال ${chosen.size} فایل کامل شد."
+                history = (chosen.map { "ارسال: ${it.name}" } + history).take(100)
+                saveHistory(context, history)
+                progress = 1f
+            } catch (e: Exception) { status = "ارسال ناموفق: ${e.message ?: "اتصال برقرار نشد"}" }
+            finally { stopTransferForeground(context); sending = false }
+        }
+    }
+
+
     fun beginDirectInvite(host: String, expectedPin: String = "") {
         if (host.isBlank()) return
         status = "درخواست ارسال به گوشی مقصد فرستاده می‌شود؛ منتظر تأیید دریافت‌کننده..."
@@ -443,42 +481,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         }
     }
 
-    fun beginDirectSend(host: String, sessionPin: String) {
-        if (sending || host.isBlank() || sessionPin.length != 6) return
-        ip = host
-        pin = sessionPin
-        senderConnected = false
-        // The QR scan and Wi-Fi Direct negotiation may finish before APK packaging.
-        // Wait asynchronously here instead of blocking the selection/scan screen.
-        scope.launch {
-            while (senderPreparationPending) delay(100)
-            val chosen = files.toList()
-            if (chosen.isEmpty()) {
-                status = "فایل یا بسته برنامه‌ای برای ارسال آماده نیست. دوباره انتخاب کن."
-                tab = 9
-                return@launch
-            }
-            tab = 14
-            transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
-            sending = true; progress = 0f; transferredBytes = 0L
-            startTransferForeground(context, "در حال ارسال فایل به گوشی مقصد")
-            try {
-                sendBatch(context, chosen, host, sessionPin, activeSendSocket) { fraction ->
-                    scope.launch(Dispatchers.Main) {
-                        senderConnected = true
-                        progress = fraction
-                        transferredBytes = (fraction * transferTotalBytes).toLong()
-                        status = "در حال ارسال فایل‌ها..."
-                    }
-                }
-                status = "ارسال ${chosen.size} فایل کامل شد."
-                history = (chosen.map { "ارسال: ${it.name}" } + history).take(100)
-                saveHistory(context, history)
-                progress = 1f
-            } catch (e: Exception) { status = "ارسال ناموفق: ${e.message ?: "اتصال برقرار نشد"}" }
-            finally { stopTransferForeground(context); sending = false }
-        }
-    }
 
     val nearbyDevices = remember { mutableStateListOf<NearbyDevice>() }
     fun beginDirectReceive(host: String, sessionPin: String) {
