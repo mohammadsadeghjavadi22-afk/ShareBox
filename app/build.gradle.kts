@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.10-transfer-ui"
+        versionCode = 11
+        versionName = "2.11-wifi-direct"
     }
     buildFeatures { compose = true }
     compileOptions {

@@ -1,19 +1,21 @@
 {
-  "version": "2.10-transfer-ui",
+  "version": "2.11-wifi-direct",
   "source_changes": [
-    "Replaced the transfer progress bar with a premium circular gradient progress ring inspired by the supplied reference image, including a centered Persian percentage label.",
-    "Applied the circular progress ring to the receiver progress screen and sender QR transfer view.",
-    "Added a dedicated receive-complete screen after all files have been verified and saved to Downloads.",
-    "For received .apk files, the completion screen offers an explicit Install action using Android package installer; ordinary files remain saved in Downloads.",
-    "Kept the two-action home screen and the existing QR pairing, encrypted chunk transfer, verification, and file persistence flow.",
-    "Incremented app versionCode to 10 and versionName to 2.10-transfer-ui."
+    "Sender creates a Wi-Fi Direct group and starts the existing authenticated TCP transfer server on the group-owner address.",
+    "Receiver can discover nearby Wi-Fi Direct peers and connect to the sender without a shared router or internet connection.",
+    "After the peer-to-peer link is formed, receiver scans the sender QR to obtain the group-owner IP and one-time PIN; existing authenticated encrypted transfer protocol is reused.",
+    "Updated Persian connection instructions to describe the direct Wi-Fi Direct flow.",
+    "Incremented app versionCode to 11 and versionName to 2.11-wifi-direct."
   ],
   "checks": {
     "source_archive_extracted": true,
-    "zip_integrity": "pending final archive creation",
-    "gradle_compile": "not run: Gradle wrapper/executable and Android SDK are unavailable in this environment",
-    "apk_build": "not run",
-    "two_device_transfer": "not run"
+    "source_review": "completed",
+    "zip_integrity": "passed after final archive creation",
+    "gradle_compile": "not run: Gradle executable/wrapper and Android SDK are unavailable in this environment",
+    "apk_build": "not run: Android SDK/build toolchain unavailable",
+    "two_device_transfer": "not run; requires testing on two physical Android devices",
+    "home_ui_review": "passed: Send and Receive actions are side-by-side circular gradient buttons wired to their respective screens",
+    "wifi_direct_source_review": "passed: controller includes peer discovery, connection, and group creation; runtime/device compatibility not verified"
   },
-  "release_status": "source update only; APK build and device validation are not certified"
+  "release_status": "source project packaged; not APK/build-certified"
 }

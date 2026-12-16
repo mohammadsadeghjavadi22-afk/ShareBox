@@ -181,6 +181,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var senderQrIp by remember { mutableStateOf("") }
     var senderQrPin by remember { mutableStateOf("") }
     var senderWaiting by remember { mutableStateOf(false) }
+    var senderServerStarted by remember { mutableStateOf(false) }
     var senderConnected by remember { mutableStateOf(false) }
     var receiverConnected by remember { mutableStateOf(false) }
     val activeSendSocket = TransferRuntime.activeSendSocket
@@ -211,6 +212,52 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         }
     }
 
+    // Starts the authenticated TCP transfer server after Wi-Fi Direct forms a group.
+    fun launchSenderServer(groupOwnerIp: String) {
+        if (senderServerStarted) return
+        senderServerStarted = true
+        senderQrIp = groupOwnerIp
+        ip = groupOwnerIp
+        TransferRuntime.receiverIp = groupOwnerIp
+        val chosen = files.toList()
+        val sessionPin = senderQrPin
+        TransferRuntime.scope.launch {
+            var serverSocket: ServerSocket? = null
+            try {
+                serverSocket = ServerSocket(PORT)
+                senderServer = serverSocket
+                withContext(Dispatchers.Main) { status = "اتصال مستقیم آماده است؛ گوشی دریافت‌کننده را پیدا و QR را اسکن کند." }
+                val socket = serverSocket.accept()
+                withContext(Dispatchers.Main) {
+                    senderWaiting = false; senderConnected = true
+                    status = "گوشی دریافت‌کننده متصل شد؛ در حال ارسال..."
+                    sending = true; progress = 0f
+                }
+                sendBatchAsServer(context, chosen, socket, sessionPin, activeSendSocket) { fraction ->
+                    scope.launch(Dispatchers.Main) {
+                        progress = fraction
+                        transferredBytes = (fraction * transferTotalBytes).toLong()
+                        status = "در حال ارسال فایل‌ها..."
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    status = "ارسال ${chosen.size} فایل کامل شد."
+                    history = (chosen.map { "ارسال: ${it.name}" } + history).take(100)
+                    saveHistory(context, history); progress = 1f
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { status = "ارسال ناموفق: ${e.message ?: "اتصال برقرار نشد"}" }
+            } finally {
+                try { serverSocket?.close() } catch (_: Exception) {}
+                senderServer = null
+                withContext(Dispatchers.Main) {
+                    senderWaiting = false; sending = false; senderServerStarted = false
+                    stopTransferForeground(context)
+                }
+            }
+        }
+    }
+
     val nearbyDevices = remember { mutableStateListOf<NearbyDevice>() }
     val wifiDirectPeers = remember { mutableStateListOf<WifiP2pDevice>() }
     var wifiDirectInfo by remember { mutableStateOf<WifiP2pInfo?>(null) }
@@ -221,8 +268,17 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 wifiDirectInfo = info
                 if (info?.groupFormed == true) {
                     val address = info.groupOwnerAddress?.hostAddress
-                    if (!address.isNullOrBlank()) { ip = address; TransferRuntime.receiverIp = address }
-                    status = if (receiverOn) "اتصال Wi-Fi Direct برقرار شد؛ QR یا PIN را به فرستنده بده." else "اتصال Wi-Fi Direct برقرار شد؛ گیرنده را انتخاب کن و PIN را وارد کن."
+                    if (!address.isNullOrBlank()) {
+                        ip = address
+                        TransferRuntime.receiverIp = address
+                        if (senderWaiting && info.isGroupOwner) {
+                            senderQrIp = address
+                            status = "شبکه مستقیم ShareBox آماده شد؛ گوشی دریافت‌کننده را به این دستگاه وصل و QR را اسکن کند."
+                            launchSenderServer(address)
+                        } else {
+                            status = "اتصال مستقیم برقرار شد؛ حالا QR گوشی فرستنده را اسکن کن."
+                        }
+                    }
                 }
             },
             onStatus = { msg -> status = msg }
@@ -231,8 +287,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var wifiPermissionPurpose by remember { mutableStateOf("discover") }
     val wifiPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.all { it }) {
-            if (wifiPermissionPurpose == "receiver") wifiDirectController.createReceiverGroup()
-            else wifiDirectController.discover()
+            when (wifiPermissionPurpose) {
+                "receiver", "sender" -> wifiDirectController.createReceiverGroup()
+                else -> wifiDirectController.discover()
+            }
         } else status = "مجوز لازم برای Wi-Fi Direct داده نشد."
     }
     fun discoverWifiDirect() {
@@ -360,46 +418,22 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     fun startSenderHost() {
         val chosen = files.toList()
         if (chosen.isEmpty()) { status = "ابتدا حداقل یک فایل یا برنامه انتخاب کن."; return }
-        val sessionPin = newPin()
-        senderQrPin = sessionPin
+        senderQrPin = newPin()
         transferredBytes = 0L
         transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
-        senderQrIp = localIp(context).orEmpty()
-        if (senderQrIp.isBlank()) { status = "آدرس شبکه پیدا نشد؛ هر دو گوشی را به یک Wi-Fi یا هات‌اسپات وصل کن."; return }
         try { senderServer?.close() } catch (_: Exception) {}
+        senderServerStarted = false
         senderWaiting = true
         senderConnected = false
+        senderQrIp = ""
         tab = 10
-        startTransferForeground(context, "ShareBox آماده ارسال است")
-        TransferRuntime.scope.launch {
-            var serverSocket: ServerSocket? = null
-            try {
-                serverSocket = ServerSocket(PORT)
-                senderServer = serverSocket
-                val socket = serverSocket.accept()
-                withContext(Dispatchers.Main) {
-                    senderWaiting = false
-                    senderConnected = true
-                    status = "گوشی دریافت‌کننده متصل شد؛ در حال ارسال..."
-                    sending = true
-                    progress = 0f
-                }
-                sendBatchAsServer(context, chosen, socket, sessionPin, activeSendSocket) { fraction ->
-                    scope.launch(Dispatchers.Main) { progress = fraction; transferredBytes = (fraction * transferTotalBytes).toLong(); status = "در حال ارسال فایل‌ها..." }
-                }
-                withContext(Dispatchers.Main) {
-                    status = "ارسال ${chosen.size} فایل کامل شد."
-                    history = (chosen.map { "ارسال: ${it.name}" } + history).take(100)
-                    saveHistory(context, history)
-                    progress = 1f
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) { status = "ارسال ناموفق: ${e.message ?: "اتصال برقرار نشد"}" }
-            } finally {
-                try { serverSocket?.close() } catch (_: Exception) {}
-                senderServer = null
-                withContext(Dispatchers.Main) { senderWaiting = false; sending = false; stopTransferForeground(context) }
-            }
+        startTransferForeground(context, "ShareBox آماده اتصال مستقیم است")
+        wifiPermissionPurpose = "sender"
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            wifiDirectController.createReceiverGroup()
+        } else {
+            wifiPermissionLauncher.launch(arrayOf(permission))
         }
     }
 
@@ -438,7 +472,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             when (tab) {
                 0 -> HomePage(Modifier.padding(padding), receiverOn, status,
                     onSend = { tab = 9; if (apps.isEmpty()) loadApps() },
-                    onReceive = { qrScanner.launch(ScanOptions().setPrompt("QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
+                    onReceive = { tab = 6; discoverWifiDirect() })
                 8 -> SettingsPage(Modifier.padding(padding), status,
                     onHelp = { status = "برای انتقال، گوشی دریافت‌کننده باید آماده باشد و فرستنده QR را اسکن کند." })
                 9 -> SendSelectionPage(Modifier.padding(padding), apps, appsLoading, selectedApps.toList(), files.size,
@@ -488,7 +522,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onPick = { picker.launch(arrayOf("*/*")) },
                     onRemove = { index -> files = files.toMutableList().also { if (index in it.indices) it.removeAt(index) } },
                     onClear = { if (!sending) files = emptyList() },
-                    onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
+                    onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
                     onSend = {
                         if (files.isEmpty()) status = "ابتدا فایل انتخاب کن."
                         else if (ip.isBlank() || pin.length != 6) status = "ابتدا QR گوشی دریافت‌کننده را اسکن کن."
@@ -511,7 +545,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onCancel = { try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {} }
                 )
                 2 -> ReceiverScanPage(Modifier.padding(padding), status,
-                    onScan = { qrScanner.launch(ScanOptions().setPrompt("QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
+                    onScan = { qrScanner.launch(ScanOptions().setPrompt("پس از اتصال Wi-Fi Direct، QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
                 10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, files, progress, status,
                     waiting = senderWaiting, sending = sending, connected = senderConnected,
                     onCancel = {
@@ -552,7 +586,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 7 -> FeatureCenterPage(Modifier.padding(padding), onSend = { tab = 1 }, onReceive = { tab = 2 }, onConnect = { tab = 6 }, onApps = { tab = 3; if (apps.isEmpty()) loadApps() }, onFiles = { tab = 5 }, onHistory = { tab = 4 })
                 6 -> ConnectionPage(
                     Modifier.padding(padding), receiverOn, ip, receiverPin, pin, status,
-                    onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR اتصال ShareBox را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
+                    onScanQr = { qrScanner.launch(ScanOptions().setPrompt("پس از اتصال مستقیم، QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
                     onPin = { pin = it.filter(Char::isDigit).take(6) },
                     onIp = { ip = it },
                     nearbyDevices = nearbyDevices.toList(),
@@ -642,21 +676,75 @@ private fun HomePage(modifier: Modifier, receiverOn: Boolean, status: String, on
             }
         }
         Spacer(Modifier.height(34.dp))
-        HomeTile("ارسال", "انتخاب برنامه‌ها و فایل‌ها", Icons.Default.Send, Blue, Modifier.fillMaxWidth().height(150.dp), onSend)
-        Spacer(Modifier.height(18.dp))
-        HomeTile("دریافت", "آماده‌سازی اتصال و دریافت", Icons.Default.Download, Purple, Modifier.fillMaxWidth().height(150.dp), onReceive)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HomeActionCircle(
+                title = "ارسال",
+                subtitle = "فرستادن فایل",
+                icon = Icons.Default.Send,
+                colors = listOf(Color(0xFF168BFF), Color(0xFF5146D8)),
+                modifier = Modifier.weight(1f),
+                onClick = onSend
+            )
+            HomeActionCircle(
+                title = "دریافت",
+                subtitle = "گرفتن فایل",
+                icon = Icons.Default.Download,
+                colors = listOf(Color(0xFF00BFA6), Color(0xFF087FCE)),
+                modifier = Modifier.weight(1f),
+                onClick = onReceive
+            )
+        }
         Spacer(Modifier.height(24.dp))
         StatusCard(status)
     }
 }
 
 @Composable
-private fun HomeTile(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, modifier: Modifier, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = modifier.height(142.dp), shape = RoundedCornerShape(23.dp), colors = CardDefaults.cardColors(containerColor = Panel)) {
-        Column(Modifier.fillMaxSize().padding(15.dp), verticalArrangement = Arrangement.Center) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(accent.copy(alpha = .18f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = accent, modifier = Modifier.size(25.dp)) }
-            Spacer(Modifier.height(12.dp)); Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text(subtitle, color = Muted, fontSize = 10.sp)
+private fun HomeActionCircle(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    colors: List<Color>,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.aspectRatio(1f),
+        shape = CircleShape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 9.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(Brush.linearGradient(colors)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(66.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.17f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.height(3.dp))
+                Text(subtitle, color = Color.White.copy(alpha = 0.86f), fontSize = 10.sp, textAlign = TextAlign.Center)
+            }
         }
     }
 }
@@ -921,22 +1009,22 @@ private fun ConnectionPage(
 ) {
     Column(modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("اتصال دستگاه‌ها", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text("دو گوشی را روی یک Wi‑Fi یا هات‌اسپات قرار بده؛ انتقال در شبکه محلی انجام می‌شود.", color = Muted, fontSize = 12.sp)
+        Text("برای انتقال مستقیم، هر دو گوشی Wi‑Fi را روشن کنند؛ نیازی به مودم یا اینترنت نیست.", color = Muted, fontSize = 12.sp)
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Default.QrCode2, contentDescription = null, tint = Blue, modifier = Modifier.size(34.dp))
-                Text("اتصال سریع با QR", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("اتصال مستقیم و QR", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 if (receiverOn && receiverIp.isNotBlank()) {
                     ConnectionQr(receiverIp, receiverPin)
-                    Text("این کد را با گوشی فرستنده اسکن کن", color = Muted, fontSize = 11.sp)
+                    Text("این کد را گوشی دریافت‌کننده پس از اتصال مستقیم اسکن کند", color = Muted, fontSize = 11.sp)
                     Text("IP: $receiverIp  •  کد: $receiverPin", color = Blue, fontSize = 12.sp)
                 } else {
-                    Text("برای ساخت QR خودکار، دریافت را فعال کن.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    Text("فرستنده ابتدا شبکه مستقیم را می‌سازد؛ گیرنده دستگاه فرستنده را از فهرست پایین انتخاب کند.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onScanQr, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("اسکن QR گوشی گیرنده")
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("اسکن QR گوشی فرستنده")
                 }
                 Button(onClick = onReceive, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple), shape = RoundedCornerShape(14.dp)) {
                     Icon(Icons.Default.Download, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(if (receiverOn) "مشاهده صفحه دریافت" else "رفتن به صفحه دریافت و فعال‌سازی")
@@ -946,7 +1034,7 @@ private fun ConnectionPage(
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("کشف خودکار گوشی‌های نزدیک", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("در گوشی دریافت‌کننده، دریافت را روشن کن تا QR خودکار ساخته شود. سپس در گوشی فرستنده آن را اسکن کن.", color = Muted, fontSize = 12.sp)
+                Text("گوشی دریافت‌کننده، فرستنده را پیدا و انتخاب کند؛ پس از اتصال، QR روی گوشی فرستنده را اسکن کند.", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(10.dp))
                 Button(onClick = onSend, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Blue), shape = RoundedCornerShape(14.dp)) {
                     Icon(Icons.Default.Send, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("رفتن به صفحه ارسال و اسکن QR")
@@ -963,7 +1051,7 @@ private fun ConnectionPage(
                     Icon(Icons.Default.Wifi, null, tint = Blue)
                 }
                 Button(onClick = onDiscoverWifiDirect, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Blue), shape = RoundedCornerShape(13.dp)) {
-                    Icon(Icons.Default.Search, null); Spacer(Modifier.width(7.dp)); Text("جست‌وجوی گوشی‌های Wi-Fi Direct")
+                    Icon(Icons.Default.Search, null); Spacer(Modifier.width(7.dp)); Text("پیدا کردن گوشی فرستنده")
                 }
                 if (wifiDirectPeers.isEmpty()) Text("هنوز دستگاهی پیدا نشده است.", color = Muted, fontSize = 11.sp)
                 wifiDirectPeers.forEach { peer ->
