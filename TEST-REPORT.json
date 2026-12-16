@@ -1,21 +1,14 @@
 {
-  "version": "2.11-wifi-direct",
-  "source_changes": [
-    "Sender creates a Wi-Fi Direct group and starts the existing authenticated TCP transfer server on the group-owner address.",
-    "Receiver can discover nearby Wi-Fi Direct peers and connect to the sender without a shared router or internet connection.",
-    "After the peer-to-peer link is formed, receiver scans the sender QR to obtain the group-owner IP and one-time PIN; existing authenticated encrypted transfer protocol is reused.",
-    "Updated Persian connection instructions to describe the direct Wi-Fi Direct flow.",
-    "Incremented app versionCode to 11 and versionName to 2.11-wifi-direct."
-  ],
-  "checks": {
-    "source_archive_extracted": true,
-    "source_review": "completed",
-    "zip_integrity": "passed after final archive creation",
-    "gradle_compile": "not run: Gradle executable/wrapper and Android SDK are unavailable in this environment",
-    "apk_build": "not run: Android SDK/build toolchain unavailable",
-    "two_device_transfer": "not run; requires testing on two physical Android devices",
-    "home_ui_review": "passed: Send and Receive actions are side-by-side circular gradient buttons wired to their respective screens",
-    "wifi_direct_source_review": "passed: controller includes peer discovery, connection, and group creation; runtime/device compatibility not verified"
+  "version": "2.13-wifi-direct-qr",
+  "source_checks": {
+    "sender_qr_generated_without_ip": true,
+    "qr_contains_pin_and_device_name": true,
+    "qr_scan_can_trigger_wifi_direct_discovery": true,
+    "receiver_uses_group_owner_ip_after_connection": true,
+    "tcp_connection_retry_added": true,
+    "nearby_search_uses_android_wifi_direct_discover_peers": true
   },
-  "release_status": "source project packaged; not APK/build-certified"
+  "archive_integrity": "pending final packaging",
+  "apk_build": "not_run: Gradle/Android SDK unavailable",
+  "two_device_test": "not_run"
 }

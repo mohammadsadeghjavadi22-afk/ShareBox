@@ -186,6 +186,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var senderServerStarted by remember { mutableStateOf(false) }
     var senderConnected by remember { mutableStateOf(false) }
     var receiverConnected by remember { mutableStateOf(false) }
+    var pendingDirectPin by remember { mutableStateOf("") }
+    var pendingDirectDevice by remember { mutableStateOf("") }
+    var pendingDirectConnectRequested by remember { mutableStateOf(false) }
+    var receiverTransferStarted by remember { mutableStateOf(false) }
     val activeSendSocket = TransferRuntime.activeSendSocket
     val activeReceiveSocket = TransferRuntime.activeReceiveSocket
     var history by remember { mutableStateOf(loadHistory(context)) }
@@ -261,6 +265,44 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
 
     val nearbyDevices = remember { mutableStateListOf<NearbyDevice>() }
+    fun beginDirectReceive(host: String, sessionPin: String) {
+        if (receiverTransferStarted || host.isBlank() || sessionPin.length != 6) return
+        receiverTransferStarted = true
+        ip = host
+        pin = sessionPin
+        tab = 11
+        receiverConnected = false
+        scope.launch {
+            sending = true
+            progress = 0f
+            transferredBytes = 0L
+            transferTotalBytes = 0L
+            startTransferForeground(context, "در حال دریافت فایل از ShareBox")
+            try {
+                val received = receiveBatchAsClient(context, host, sessionPin, activeReceiveSocket) { fraction, message, currentBytes, currentTotal ->
+                    scope.launch(Dispatchers.Main) {
+                        receiverConnected = true; progress = fraction
+                        transferredBytes = currentBytes; transferTotalBytes = currentTotal; status = message
+                    }
+                }
+                status = "دریافت ${received.size} فایل کامل شد."
+                history = (received.map { "دریافت: $it" } + history).take(100)
+                saveHistory(context, history)
+                completedReceivedNames = received
+                progress = 1f
+                tab = 12
+            } catch (e: Exception) {
+                status = "دریافت ناموفق: ${e.message ?: "اتصال برقرار نشد"}"
+            } finally {
+                stopTransferForeground(context)
+                sending = false
+                receiverTransferStarted = false
+                pendingDirectPin = ""
+                pendingDirectConnectRequested = false
+            }
+        }
+    }
+
     val wifiDirectPeers = remember { mutableStateListOf<WifiP2pDevice>() }
     var wifiDirectInfo by remember { mutableStateOf<WifiP2pInfo?>(null) }
     val wifiDirectController = remember(context) {
@@ -278,7 +320,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             status = "شبکه مستقیم ShareBox آماده شد؛ گوشی دریافت‌کننده را به این دستگاه وصل و QR را اسکن کند."
                             launchSenderServer(address)
                         } else {
-                            status = "به ${selectedSenderName.ifBlank { "گوشی فرستنده" }} وصل شدی؛ حالا QR روی گوشی فرستنده را اسکن کن."
+                            status = "به ${selectedSenderName.ifBlank { "گوشی فرستنده" }} وصل شدی؛ اتصال مستقیم آماده است."
+                            val directPin = pendingDirectPin
+                            if (directPin.length == 6) beginDirectReceive(address, directPin)
                         }
                     }
                 }
@@ -286,6 +330,17 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             onStatus = { msg -> status = msg }
         )
     }
+    LaunchedEffect(wifiDirectPeers.map { it.deviceAddress }, pendingDirectPin, pendingDirectDevice) {
+        if (pendingDirectPin.length == 6 && !pendingDirectConnectRequested) {
+            val match = wifiDirectPeers.firstOrNull { pendingDirectDevice.isBlank() || it.deviceName.equals(pendingDirectDevice, true) }
+            if (match != null) {
+                pendingDirectConnectRequested = true
+                selectedSenderName = match.deviceName.ifBlank { "گوشی ShareBox" }
+                wifiDirectController.connect(match)
+            }
+        }
+    }
+
     var wifiPermissionPurpose by remember { mutableStateOf("discover") }
     val wifiPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.all { it }) {
@@ -296,6 +351,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         } else status = "مجوز لازم برای Wi-Fi Direct داده نشد."
     }
     fun discoverWifiDirect() {
+        wifiDirectPeers.clear()
         wifiPermissionPurpose = "discover"
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) wifiDirectController.discover()
@@ -361,33 +417,31 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val scanned = Uri.parse(raw)
                 val scannedIp = scanned.getQueryParameter("ip").orEmpty()
                 val scannedPin = scanned.getQueryParameter("pin").orEmpty()
-                if (scanned.scheme == "sharebox" && scannedIp.isNotBlank() && scannedPin.length == 6) {
-                    ip = scannedIp
-                    pin = scannedPin
-                    status = "QR فرستنده شناسایی شد؛ در حال اتصال امن..."
-                    tab = 11
-                    receiverConnected = false
-                    scope.launch {
-                        sending = true
-                        progress = 0f
-                        transferredBytes = 0L
-                        transferTotalBytes = 0L
-                        startTransferForeground(context, "در حال دریافت فایل از ShareBox")
-                        try {
-                            val received = receiveBatchAsClient(context, scannedIp, scannedPin, activeReceiveSocket) { fraction, message, currentBytes, currentTotal ->
-                                scope.launch(Dispatchers.Main) { receiverConnected = true; progress = fraction; transferredBytes = currentBytes; transferTotalBytes = currentTotal; status = message }
+                val scannedDevice = scanned.getQueryParameter("device").orEmpty()
+                if (scanned.scheme == "sharebox" && scannedPin.length == 6) {
+                    if (scannedIp.isNotBlank()) {
+                        pendingDirectPin = ""
+                        pendingDirectConnectRequested = false
+                        receiverTransferStarted = false
+                        beginDirectReceive(scannedIp, scannedPin)
+                    } else {
+                        val existingOwnerIp = if (wifiDirectInfo?.groupFormed == true) wifiDirectInfo?.groupOwnerAddress?.hostAddress.orEmpty() else ""
+                        if (existingOwnerIp.isNotBlank()) {
+                            beginDirectReceive(existingOwnerIp, scannedPin)
+                        } else {
+                            pendingDirectPin = scannedPin
+                            pendingDirectDevice = scannedDevice
+                            pendingDirectConnectRequested = false
+                            receiverTransferStarted = false
+                            status = "QR گوشی ${scannedDevice.ifBlank { "فرستنده" }} خوانده شد؛ در حال پیدا کردن و اتصال به همان گوشی..."
+                            tab = 13
+                            discoverWifiDirect()
+                            val match = wifiDirectPeers.firstOrNull { scannedDevice.isBlank() || it.deviceName.equals(scannedDevice, true) }
+                            if (match != null && !pendingDirectConnectRequested) {
+                                pendingDirectConnectRequested = true
+                                selectedSenderName = match.deviceName.ifBlank { "گوشی ShareBox" }
+                                wifiDirectController.connect(match)
                             }
-                            status = "دریافت ${received.size} فایل کامل شد."
-                            history = (received.map { "دریافت: $it" } + history).take(100)
-                            saveHistory(context, history)
-                            completedReceivedNames = received
-                            progress = 1f
-                            tab = 12
-                        } catch (e: Exception) {
-                            status = "دریافت ناموفق: ${e.message ?: "اتصال برقرار نشد"}"
-                        } finally {
-                            stopTransferForeground(context)
-                            sending = false
                         }
                     }
                 } else status = "QR معتبر ShareBox نیست."
@@ -779,7 +833,7 @@ private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, deviceName
         Text(if (waiting) "منتظر اتصال گوشی دریافت‌کننده" else if (sending) "در حال ارسال" else "آماده ارسال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("نام گوشی: $deviceName", color = Blue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(14.dp))
-        ConnectionQr(ip, pin)
+        ConnectionQr(ip, pin, deviceName)
         Text("گوشی دریافت‌کننده این QR را اسکن کند", color = Muted, fontSize = 12.sp)
         Text("کد اتصال: $pin", color = Blue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
@@ -973,7 +1027,7 @@ private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin
                 if (receiverOn) {
                     Spacer(Modifier.height(14.dp))
                     // The receiver QR is generated automatically as soon as the local server is ready.
-                    ConnectionQr(ip, pin)
+                    ConnectionQr(ip, pin, Build.MODEL.ifBlank { "گوشی دریافت‌کننده" })
                     Spacer(Modifier.height(10.dp))
                     Text("اسکن این کد با گوشی فرستنده", color = Color(0xFF9BE7B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
@@ -1383,8 +1437,16 @@ private fun AdPlaceholder() {
 }
 
 @Composable
-private fun ConnectionQr(ip: String, pin: String) {
-    val bitmap = remember(ip, pin) { createQrBitmap("sharebox://connect?ip=$ip&port=$PORT&pin=$pin") }
+private fun ConnectionQr(ip: String, pin: String, deviceName: String) {
+    val payload = remember(ip, pin, deviceName) {
+        Uri.Builder().scheme("sharebox").authority("connect")
+            .appendQueryParameter("ip", ip)
+            .appendQueryParameter("port", PORT.toString())
+            .appendQueryParameter("pin", pin)
+            .appendQueryParameter("device", deviceName)
+            .build().toString()
+    }
+    val bitmap = remember(payload) { if (pin.length == 6) createQrBitmap(payload) else null }
     if (bitmap != null) {
         Image(bitmap = bitmap.asImageBitmap(), contentDescription = "QR اتصال ShareBox", modifier = Modifier.size(164.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(7.dp))
     } else {
@@ -1393,7 +1455,6 @@ private fun ConnectionQr(ip: String, pin: String) {
 }
 
 private fun createQrBitmap(value: String): Bitmap? {
-    if (value.contains("ip=&")) return null
     return try {
         val hints = mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 1)
         val matrix = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 360, 360, hints)
@@ -1864,7 +1925,20 @@ private suspend fun receiveBatchAsClient(
     val socket = Socket()
     activeSocket.set(socket)
     try {
-        socket.connect(java.net.InetSocketAddress(host, PORT), 15000)
+        var connected = false
+        var lastConnectError: Exception? = null
+        repeat(24) {
+            if (!connected) {
+                try {
+                    socket.connect(java.net.InetSocketAddress(host, PORT), 2500)
+                    connected = true
+                } catch (e: Exception) {
+                    lastConnectError = e
+                    kotlinx.coroutines.delay(500)
+                }
+            }
+        }
+        if (!connected) throw (lastConnectError ?: java.net.ConnectException("اتصال به فرستنده برقرار نشد"))
         socket.soTimeout = 120000
         socket.tcpNoDelay = true
         socket.keepAlive = true
