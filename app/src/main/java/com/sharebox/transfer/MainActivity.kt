@@ -180,6 +180,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var senderServer by remember { mutableStateOf<ServerSocket?>(null) }
     var senderQrIp by remember { mutableStateOf("") }
     var senderQrPin by remember { mutableStateOf("") }
+    var senderDeviceName by remember { mutableStateOf(Build.MODEL.ifBlank { "گوشی فرستنده" }) }
+    var selectedSenderName by remember { mutableStateOf("") }
     var senderWaiting by remember { mutableStateOf(false) }
     var senderServerStarted by remember { mutableStateOf(false) }
     var senderConnected by remember { mutableStateOf(false) }
@@ -276,7 +278,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             status = "شبکه مستقیم ShareBox آماده شد؛ گوشی دریافت‌کننده را به این دستگاه وصل و QR را اسکن کند."
                             launchSenderServer(address)
                         } else {
-                            status = "اتصال مستقیم برقرار شد؛ حالا QR گوشی فرستنده را اسکن کن."
+                            status = "به ${selectedSenderName.ifBlank { "گوشی فرستنده" }} وصل شدی؛ حالا QR روی گوشی فرستنده را اسکن کن."
                         }
                     }
                 }
@@ -419,6 +421,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         val chosen = files.toList()
         if (chosen.isEmpty()) { status = "ابتدا حداقل یک فایل یا برنامه انتخاب کن."; return }
         senderQrPin = newPin()
+        senderDeviceName = Build.MODEL.ifBlank { "گوشی فرستنده" }
         transferredBytes = 0L
         transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
         try { senderServer?.close() } catch (_: Exception) {}
@@ -472,7 +475,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             when (tab) {
                 0 -> HomePage(Modifier.padding(padding), receiverOn, status,
                     onSend = { tab = 9; if (apps.isEmpty()) loadApps() },
-                    onReceive = { tab = 6; discoverWifiDirect() })
+                    onReceive = { tab = 6 })
                 8 -> SettingsPage(Modifier.padding(padding), status,
                     onHelp = { status = "برای انتقال، گوشی دریافت‌کننده باید آماده باشد و فرستنده QR را اسکن کند." })
                 9 -> SendSelectionPage(Modifier.padding(padding), apps, appsLoading, selectedApps.toList(), files.size,
@@ -546,7 +549,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 )
                 2 -> ReceiverScanPage(Modifier.padding(padding), status,
                     onScan = { qrScanner.launch(ScanOptions().setPrompt("پس از اتصال Wi-Fi Direct، QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
-                10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, files, progress, status,
+                10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, senderDeviceName, files, progress, status,
                     waiting = senderWaiting, sending = sending, connected = senderConnected,
                     onCancel = {
                         try { senderServer?.close() } catch (_: Exception) {}
@@ -584,18 +587,17 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 4 -> HistoryPage(Modifier.padding(padding), history, onClear = { history = emptyList(); saveHistory(context, history) })
                 5 -> ReceivedFilesPage(Modifier.padding(padding), context)
                 7 -> FeatureCenterPage(Modifier.padding(padding), onSend = { tab = 1 }, onReceive = { tab = 2 }, onConnect = { tab = 6 }, onApps = { tab = 3; if (apps.isEmpty()) loadApps() }, onFiles = { tab = 5 }, onHistory = { tab = 4 })
-                6 -> ConnectionPage(
-                    Modifier.padding(padding), receiverOn, ip, receiverPin, pin, status,
-                    onScanQr = { qrScanner.launch(ScanOptions().setPrompt("پس از اتصال مستقیم، QR گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
-                    onPin = { pin = it.filter(Char::isDigit).take(6) },
-                    onIp = { ip = it },
-                    nearbyDevices = nearbyDevices.toList(),
-                    wifiDirectPeers = wifiDirectPeers.toList(),
-                    onDiscoverWifiDirect = { discoverWifiDirect() },
-                    onConnectWifiDirect = { device -> wifiDirectController.connect(device) },
-                    onSelectNearby = { device -> ip = device.host; status = "گوشی ${device.name} پیدا شد؛ کد شش‌رقمی گیرنده را وارد یا QR را اسکن کن." },
-                    onReceive = { tab = 2 },
-                    onSend = { tab = 1 }
+                6 -> ConnectionOptionsPage(
+                    Modifier.padding(padding),
+                    onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
+                    onFindPhone = { selectedSenderName = ""; tab = 13; discoverWifiDirect() }
+                )
+                13 -> NearbySearchPage(
+                    Modifier.padding(padding), wifiDirectPeers.toList(), status, selectedSenderName,
+                    onRefresh = { discoverWifiDirect() },
+                    onConnect = { device -> selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }; wifiDirectController.connect(device) },
+                    onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی فرستنده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
+                    onBack = { tab = 6 }
                 )
             }
         }
@@ -767,14 +769,15 @@ private fun ReceiverScanPage(modifier: Modifier, status: String, onScan: () -> U
 }
 
 @Composable
-private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, files: List<PickedFile>, progress: Float, status: String, waiting: Boolean, sending: Boolean, connected: Boolean, onCancel: () -> Unit) {
+private fun SenderQrPage(modifier: Modifier, ip: String, pin: String, deviceName: String, files: List<PickedFile>, progress: Float, status: String, waiting: Boolean, sending: Boolean, connected: Boolean, onCancel: () -> Unit) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         if (connected) Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF45D483), modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(8.dp))
             Text("گوشی دریافت‌کننده متصل شد", color = Color(0xFF45D483), fontWeight = FontWeight.Bold)
         }
-        Text(if (waiting) "منتظر اسکن گوشی دریافت‌کننده" else if (sending) "در حال ارسال" else "آماده ارسال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(if (waiting) "منتظر اتصال گوشی دریافت‌کننده" else if (sending) "در حال ارسال" else "آماده ارسال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("نام گوشی: $deviceName", color = Blue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(14.dp))
         ConnectionQr(ip, pin)
         Text("گوشی دریافت‌کننده این QR را اسکن کند", color = Muted, fontSize = 12.sp)
@@ -989,103 +992,80 @@ private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin
 }
 
 @Composable
-private fun ConnectionPage(
-    modifier: Modifier,
-    receiverOn: Boolean,
-    receiverIp: String,
-    receiverPin: String,
-    senderPin: String,
-    status: String,
-    onScanQr: () -> Unit,
-    onPin: (String) -> Unit,
-    onIp: (String) -> Unit,
-    nearbyDevices: List<NearbyDevice>,
-    wifiDirectPeers: List<WifiP2pDevice>,
-    onDiscoverWifiDirect: () -> Unit,
-    onConnectWifiDirect: (WifiP2pDevice) -> Unit,
-    onSelectNearby: (NearbyDevice) -> Unit,
-    onReceive: () -> Unit,
-    onSend: () -> Unit
+private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFindPhone: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Text("اتصال دستگاه‌ها", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("برای انتقال مستقیم، یکی از دو روش زیر را انتخاب کن. به اینترنت یا مودم مشترک نیاز نیست.", color = Muted, fontSize = 13.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.QrCodeScanner, null, tint = Purple, modifier = Modifier.size(42.dp))
+                Text("اسکن QR", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("اگر گوشی فرستنده کد QR را نشان می‌دهد، آن را اسکن کن.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Purple), shape = RoundedCornerShape(15.dp)) {
+                    Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("اسکن کد QR")
+                }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.Wifi, null, tint = Blue, modifier = Modifier.size(42.dp))
+                Text("یافتن گوشی دیگر", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("گوشی‌های نزدیک با Wi‑Fi Direct جست‌وجو می‌شوند؛ گوشی فرستنده را از فهرست انتخاب کن.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Button(onClick = onFindPhone, modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Blue), shape = RoundedCornerShape(15.dp)) {
+                    Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text("یافتن گوشی دیگر")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NearbySearchPage(
+    modifier: Modifier, peers: List<WifiP2pDevice>, status: String, selectedName: String,
+    onRefresh: () -> Unit, onConnect: (WifiP2pDevice) -> Unit, onScanQr: () -> Unit, onBack: () -> Unit
 ) {
     Column(modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("اتصال دستگاه‌ها", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text("برای انتقال مستقیم، هر دو گوشی Wi‑Fi را روشن کنند؛ نیازی به مودم یا اینترنت نیست.", color = Muted, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "بازگشت", tint = Color.White) }
+            Text("یافتن گوشی دیگر", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.QrCode2, contentDescription = null, tint = Blue, modifier = Modifier.size(34.dp))
-                Text("اتصال مستقیم و QR", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                if (receiverOn && receiverIp.isNotBlank()) {
-                    ConnectionQr(receiverIp, receiverPin)
-                    Text("این کد را گوشی دریافت‌کننده پس از اتصال مستقیم اسکن کند", color = Muted, fontSize = 11.sp)
-                    Text("IP: $receiverIp  •  کد: $receiverPin", color = Blue, fontSize = 12.sp)
-                } else {
-                    Text("فرستنده ابتدا شبکه مستقیم را می‌سازد؛ گیرنده دستگاه فرستنده را از فهرست پایین انتخاب کند.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(onClick = onScanQr, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("اسکن QR گوشی فرستنده")
-                }
-                Button(onClick = onReceive, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple), shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Default.Download, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(if (receiverOn) "مشاهده صفحه دریافت" else "رفتن به صفحه دریافت و فعال‌سازی")
-                }
-            }
-        }
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text("کشف خودکار گوشی‌های نزدیک", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("گوشی دریافت‌کننده، فرستنده را پیدا و انتخاب کند؛ پس از اتصال، QR روی گوشی فرستنده را اسکن کند.", color = Muted, fontSize = 12.sp)
+                Icon(Icons.Default.Wifi, null, tint = Blue, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(10.dp))
-                Button(onClick = onSend, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Blue), shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Default.Send, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("رفتن به صفحه ارسال و اسکن QR")
-                }
+                Text(if (peers.isEmpty()) "در حال جست‌وجوی گوشی‌ها…" else "گوشی‌های پیدا‌شده", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("هر دو گوشی باید Wi‑Fi و قابلیت Wi‑Fi Direct را روشن داشته باشند.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(7.dp)); Text("جست‌وجوی دوباره") }
             }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("اتصال مستقیم Wi-Fi Direct", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("بدون نیاز به مودم یا اینترنت؛ گوشی گیرنده باید دریافت را فعال کند.", color = Muted, fontSize = 11.sp)
-                    }
-                    Icon(Icons.Default.Wifi, null, tint = Blue)
+        if (peers.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Blue)
+                    Spacer(Modifier.height(10.dp))
+                    Text("منتظر پیدا شدن گوشی فرستنده هستیم", color = Muted, fontSize = 12.sp)
                 }
-                Button(onClick = onDiscoverWifiDirect, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Blue), shape = RoundedCornerShape(13.dp)) {
-                    Icon(Icons.Default.Search, null); Spacer(Modifier.width(7.dp)); Text("پیدا کردن گوشی فرستنده")
-                }
-                if (wifiDirectPeers.isEmpty()) Text("هنوز دستگاهی پیدا نشده است.", color = Muted, fontSize = 11.sp)
-                wifiDirectPeers.forEach { peer ->
-                    OutlinedButton(onClick = { onConnectWifiDirect(peer) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.PhoneAndroid, null, tint = Blue); Spacer(Modifier.width(8.dp))
+            }
+        } else {
+            Text("برای اتصال، نام گوشی فرستنده را انتخاب کن:", color = Muted, fontSize = 12.sp)
+            peers.forEach { device ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { onConnect(device) }) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.PhoneAndroid, null, tint = Blue, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(peer.deviceName.ifBlank { "دستگاه ناشناس" }, color = Color.White, fontSize = 12.sp)
-                            Text(if (peer.status == WifiP2pDevice.AVAILABLE) "آماده اتصال" else "وضعیت: ${peer.status}", color = Muted, fontSize = 9.sp)
+                            Text(device.deviceName.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(if (device.status == WifiP2pDevice.AVAILABLE) "آماده اتصال" else "دستگاه نزدیک ShareBox", color = Muted, fontSize = 11.sp)
                         }
-                        Text("اتصال", color = Blue, fontSize = 11.sp)
+                        Text("انتخاب", color = Blue, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("گوشی‌های نزدیک ShareBox", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("خودکار", color = Blue, fontSize = 10.sp)
-                }
-                if (nearbyDevices.isEmpty()) Text("در حال جست‌وجوی گوشی‌های متصل به همین Wi‑Fi یا هات‌اسپات…", color = Muted, fontSize = 11.sp)
-                nearbyDevices.forEach { device ->
-                    OutlinedButton(onClick = { onSelectNearby(device) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.PhoneAndroid, null, tint = Blue)
-                        Spacer(Modifier.width(8.dp))
-                        Text("${device.name}  •  ${device.host}", color = Color.White, fontSize = 11.sp)
-                    }
-                }
-                OutlinedTextField(value = receiverIp, onValueChange = onIp, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("IP گیرنده") })
-                OutlinedTextField(value = senderPin, onValueChange = onPin, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("کد شش‌رقمی گیرنده") })
-                Text("کشف خودکار فقط روی شبکه محلی مشترک کار می‌کند؛ برای تأیید هویت، کد QR یا PIN همچنان لازم است.", color = Muted, fontSize = 10.sp)
-            }
-        }
-        StatusCard(status)
+        if (selectedName.isNotBlank()) Text("گوشی انتخاب‌شده: $selectedName", color = Color(0xFF9BE7B0), fontWeight = FontWeight.SemiBold)
+        Text(status, color = Muted, fontSize = 12.sp)
+        OutlinedButton(onClick = onScanQr, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("یا اسکن QR فرستنده") }
     }
 }
 
