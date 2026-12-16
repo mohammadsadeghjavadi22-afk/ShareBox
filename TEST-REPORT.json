@@ -1,13 +1,18 @@
 {
-  "version": "2.18-instant-scan-prep",
+  "version": "2.19-receiver-approval",
   "static_checks": {
-    "selection_returns_to_scan_screen_before_apk_packaging": true,
-    "apk_packaging_runs_on_io_dispatcher": true,
-    "apk_recompression_disabled_for_faster_packaging": true,
-    "direct_send_waits_asynchronously_for_preparation": true,
-    "preparation_flag_cleared_after_packaging": true
+    "sender_selection_opens_connection_choices": true,
+    "connection_choices_include_qr_and_nearby_discovery": true,
+    "nearby_selection_starts_p2p_then_sends_invitation": true,
+    "receiver_invitation_lists_sender_and_items": true,
+    "receiver_can_accept_or_reject": true,
+    "transfer_pin_released_only_after_acceptance": true,
+    "qr_path_uses_receiver_approval": true,
+    "images_saved_to_pictures_sharebox": true,
+    "videos_saved_to_movies_sharebox": true,
+    "apk_sets_use_package_installer": true
   },
   "apk_build": "not_run: Android Gradle build environment unavailable",
   "two_device_test": "not_run: physical Android devices unavailable",
-  "notes": "User can open the scan screen immediately after confirming selected apps. APK bundling continues in background; if Wi-Fi Direct connects first, sending waits asynchronously for prepared files."
+  "notes": "Source-level changes are included. Wi-Fi Direct interoperability, invitation display, file transfer, MediaStore visibility and split APK installation still require testing on two physical Android devices."
 }

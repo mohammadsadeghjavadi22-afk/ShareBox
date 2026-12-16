@@ -1,6 +1,10 @@
 package com.sharebox.transfer
 
 import android.content.ContentValues
+import android.content.BroadcastReceiver
+import android.app.PendingIntent
+import android.content.pm.PackageInstaller
+import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -66,6 +70,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.zip.ZipFile
 import java.io.InputStream
 import java.io.OutputStream
 import javax.crypto.Cipher
@@ -96,6 +101,8 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import android.graphics.Bitmap
 
 private const val PORT = 45454
+private const val INVITE_PORT = 45455
+private const val INVITE_MAGIC = 0x53424931 // SBI1
 private val Bg = Color(0xFF080711)
 private val Panel = Color(0xFF171426)
 private val Panel2 = Color(0xFF211B35)
@@ -193,6 +200,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var pendingDirectDevice by remember { mutableStateOf("") }
     var pendingDirectConnectRequested by remember { mutableStateOf(false) }
     var receiverTransferStarted by remember { mutableStateOf(false) }
+    var pendingNearbyInvite by remember { mutableStateOf(false) }
+    var invitationSender by remember { mutableStateOf("") }
+    var invitationItems by remember { mutableStateOf(emptyList<Pair<String, Long>>()) }
+    var invitationDecision by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    var invitationServerSocket by remember { mutableStateOf<ServerSocket?>(null) }
     val activeSendSocket = TransferRuntime.activeSendSocket
     val activeReceiveSocket = TransferRuntime.activeReceiveSocket
     var history by remember { mutableStateOf(loadHistory(context)) }
@@ -279,7 +291,107 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         }
     }
 
-    // Receiver owns the Wi-Fi Direct group and displays the QR. Sender scans it and connects.
+    // A separate control socket asks permission before any file bytes are sent.
+    // The receiver's existing transfer listener remains untouched until the user accepts.
+    fun launchReceiverInviteServer(sessionPin: String) {
+        if (invitationServerSocket?.isClosed == false) return
+        TransferRuntime.scope.launch(Dispatchers.IO) {
+            var inviteServer: ServerSocket? = null
+            try {
+                inviteServer = ServerSocket(INVITE_PORT)
+                invitationServerSocket = inviteServer
+                while (!inviteServer.isClosed) {
+                    val inviteSocket = inviteServer.accept()
+                    try {
+                        inviteSocket.soTimeout = 120000
+                        val input = DataInputStream(inviteSocket.getInputStream())
+                        val output = DataOutputStream(inviteSocket.getOutputStream())
+                        if (input.readInt() != INVITE_MAGIC) throw SecurityException("درخواست اتصال نامعتبر است")
+                        val senderName = input.readUTF().take(80).ifBlank { "گوشی ناشناس" }
+                        val count = input.readInt()
+                        if (count !in 1..100) throw IllegalArgumentException("فهرست فایل‌های ارسالی نامعتبر است")
+                        val items = ArrayList<Pair<String, Long>>(count)
+                        repeat(count) {
+                            val name = input.readUTF().take(180).substringAfterLast('/').substringAfterLast('\\')
+                            val size = input.readLong().coerceAtLeast(0L)
+                            items.add(name to size)
+                        }
+                        val decision = CompletableDeferred<Boolean>()
+                        withContext(Dispatchers.Main) {
+                            invitationSender = senderName
+                            invitationItems = items
+                            invitationDecision = decision
+                            status = "$senderName درخواست ارسال ${items.size} مورد را داده است؛ منتظر تأیید شماست."
+                        }
+                        val accepted = withTimeoutOrNull(120000) { decision.await() } ?: false
+                        output.writeBoolean(accepted)
+                        if (accepted) output.writeUTF(sessionPin)
+                        output.flush()
+                        withContext(Dispatchers.Main) {
+                            invitationSender = ""
+                            invitationItems = emptyList()
+                            invitationDecision = null
+                            status = if (accepted) "درخواست پذیرفته شد؛ اتصال امن در حال برقراری است..." else "درخواست ارسال رد شد."
+                        }
+                    } catch (e: Exception) {
+                        try { inviteSocket.getOutputStream().let { DataOutputStream(it).writeBoolean(false); it.flush() } } catch (_: Exception) {}
+                        withContext(Dispatchers.Main) {
+                            invitationSender = ""
+                            invitationItems = emptyList()
+                            invitationDecision = null
+                            status = "درخواست اتصال ناموفق بود: ${e.message ?: "خطای ناشناخته"}"
+                        }
+                    } finally { try { inviteSocket.close() } catch (_: Exception) {} }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { status = "سرویس دعوت‌نامه آماده نشد: ${e.message ?: "خطای شبکه"}" }
+            } finally {
+                try { inviteServer?.close() } catch (_: Exception) {}
+                invitationServerSocket = null
+            }
+        }
+    }
+
+    fun beginDirectInvite(host: String, expectedPin: String = "") {
+        if (host.isBlank()) return
+        status = "درخواست ارسال به گوشی مقصد فرستاده می‌شود؛ منتظر تأیید دریافت‌کننده..."
+        scope.launch(Dispatchers.IO) {
+            var socket: Socket? = null
+            try {
+                while (withContext(Dispatchers.Main) { senderPreparationPending }) delay(100)
+                val chosen = withContext(Dispatchers.Main) { files.toList() }
+                if (chosen.isEmpty()) throw IllegalStateException("فایل یا بسته برنامه‌ای برای ارسال آماده نیست.")
+                socket = Socket()
+                socket.connect(java.net.InetSocketAddress(host, INVITE_PORT), 5000)
+                socket.soTimeout = 120000
+                val output = DataOutputStream(socket.getOutputStream())
+                val input = DataInputStream(socket.getInputStream())
+                output.writeInt(INVITE_MAGIC)
+                output.writeUTF(Build.MODEL.ifBlank { "گوشی فرستنده" }.take(80))
+                output.writeInt(chosen.size)
+                chosen.forEach { file -> output.writeUTF(file.name.take(180)); output.writeLong(file.size.coerceAtLeast(0L)) }
+                output.flush()
+                val accepted = input.readBoolean()
+                if (!accepted) throw IllegalStateException("دریافت‌کننده درخواست ارسال را نپذیرفت یا پاسخی نداد.")
+                val acceptedPin = input.readUTF()
+                if (acceptedPin.length != 6 || (expectedPin.isNotBlank() && acceptedPin != expectedPin)) {
+                    throw SecurityException("کد اتصال با QR دریافت‌کننده مطابقت ندارد.")
+                }
+                withContext(Dispatchers.Main) {
+                    status = "دریافت‌کننده درخواست را تأیید کرد؛ انتقال شروع می‌شود..."
+                    beginDirectSend(host, acceptedPin)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    pendingNearbyInvite = false
+                    pendingDirectPin = ""
+                    status = "اتصال برقرار نشد: ${e.message ?: "گوشی مقصد پاسخ نداد"}"
+                }
+            } finally { try { socket?.close() } catch (_: Exception) {} }
+        }
+    }
+
+    // Receiver owns the Wi-Fi Direct group. Sender asks permission before sending.
     fun launchReceiverServer(groupOwnerIp: String) {
         if (groupOwnerIp.isNotBlank()) {
             senderQrIp = groupOwnerIp
@@ -289,12 +401,13 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         if (senderServerStarted) return
         senderServerStarted = true
         val sessionPin = senderQrPin
+        launchReceiverInviteServer(sessionPin)
         TransferRuntime.scope.launch {
             var serverSocket: ServerSocket? = null
             try {
                 serverSocket = ServerSocket(PORT)
                 senderServer = serverSocket
-                withContext(Dispatchers.Main) { status = "QR گیرنده آماده است؛ فرستنده آن را اسکن کند." }
+                withContext(Dispatchers.Main) { status = "گیرنده آماده است؛ منتظر درخواست فرستنده یا اسکن QR هستیم." }
                 val socket = serverSocket.accept()
                 withContext(Dispatchers.Main) {
                     senderWaiting = false; receiverConnected = true
@@ -425,9 +538,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         } else {
                             status = "به ${selectedSenderName.ifBlank { "گوشی گیرنده" }} وصل شدی؛ اتصال مستقیم آماده است."
                             val directPin = pendingDirectPin
-                            if (directPin.length == 6) {
+                            if (pendingNearbyInvite || directPin.length == 6) {
+                                pendingNearbyInvite = false
                                 pendingDirectPin = ""
-                                beginDirectSend(address, directPin)
+                                beginDirectInvite(address, directPin)
                             }
                         }
                     }
@@ -537,7 +651,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     status = "QR گیرنده خوانده شد؛ در حال اتصال مستقیم..."
                     if (existingOwnerIp.isNotBlank() && wifiDirectInfo?.isGroupOwner == false) {
                         pendingDirectPin = ""
-                        beginDirectSend(existingOwnerIp, scannedPin)
+                        beginDirectInvite(existingOwnerIp, scannedPin)
                     } else {
                         tab = 13
                         discoverWifiDirect()
@@ -570,6 +684,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
 
 
     fun startReceiverHost() {
+        try { invitationServerSocket?.close() } catch (_: Exception) {}
+        invitationServerSocket = null
         senderQrPin = newPin()
         senderDeviceName = Build.MODEL.ifBlank { "گوشی دریافت‌کننده" }
         transferredBytes = 0L
@@ -664,14 +780,14 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         else {
                             val chosenApps = selectedApps.toList()
                             if (chosenApps.isEmpty()) {
-                                tab = 1
-                                status = "آماده ارسال؛ QR گوشی دریافت‌کننده را اسکن کن."
+                                tab = 6
+                                status = "موارد آماده‌اند؛ روش اتصال را انتخاب کن."
                             } else {
                                 // Move to the scan screen immediately. APK bundling continues in IO,
                                 // while the user can already scan the receiver's QR code.
                                 senderPreparationPending = true
-                                tab = 1
-                                status = "اسکن QR آزاد است؛ برنامه‌ها هم‌زمان در پس‌زمینه آماده می‌شوند..."
+                                tab = 6
+                                status = "روش اتصال را انتخاب کن؛ آماده‌سازی برنامه‌ها در پس‌زمینه ادامه دارد..."
                                 scope.launch(Dispatchers.IO) {
                                     val generated = mutableListOf<PickedFile>()
                                     chosenApps.forEach { app ->
@@ -702,7 +818,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                                         selectedApps.clear()
                                         transferTotalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
                                         senderPreparationPending = false
-                                        status = if (generated.isEmpty()) "آماده‌سازی برنامه ناموفق بود؛ برنامه را دوباره انتخاب کن." else "برنامه‌ها آماده‌اند؛ اگر QR را اسکن کرده‌ای انتقال شروع می‌شود."
+                                        status = if (generated.isEmpty()) "آماده‌سازی برنامه ناموفق بود؛ برنامه را دوباره انتخاب کن." else "برنامه‌ها آماده‌اند؛ حالا اسکن QR یا یافتن گوشی را انتخاب کن."
                                     }
                                 }
                             }
@@ -739,6 +855,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, senderDeviceName, files,
                     waiting = senderWaiting, onCancel = {
                         try { senderServer?.close() } catch (_: Exception) {}
+                        try { invitationServerSocket?.close() } catch (_: Exception) {}
                         try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
                         senderWaiting = false; sending = false; tab = 0
                     })
@@ -782,11 +899,41 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 13 -> NearbySearchPage(
                     Modifier.padding(padding), wifiDirectPeers.toList(), status, selectedSenderName,
                     onRefresh = { discoverWifiDirect() },
-                    onConnect = { device -> pendingDirectConnectRequested = true; selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }; wifiDirectController.connect(device) },
+                    onConnect = {
+                        device ->
+                        pendingDirectPin = ""
+                        pendingNearbyInvite = true
+                        pendingDirectConnectRequested = true
+                        selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }
+                        status = "در حال اتصال به ${selectedSenderName}؛ پس از اتصال، درخواست تأیید برای گیرنده فرستاده می‌شود."
+                        wifiDirectController.connect(device)
+                    },
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
                     onBack = { tab = 6 }
                 )
             }
+        }
+        if (invitationSender.isNotBlank()) {
+            AlertDialog(
+                onDismissRequest = { invitationDecision?.complete(false) },
+                title = { Text("درخواست دریافت فایل") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${invitationSender} می‌خواهد موارد زیر را برای شما ارسال کند:")
+                        invitationItems.take(8).forEach { (name, size) ->
+                            Text("• $name  (${formatSize(size)})", fontSize = 12.sp)
+                        }
+                        if (invitationItems.size > 8) Text("و ${invitationItems.size - 8} مورد دیگر")
+                        Text("فقط در صورت شناختن فرستنده و انتظار داشتن این فایل‌ها، درخواست را تأیید کن.", color = Muted, fontSize = 11.sp)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { invitationDecision?.complete(true) }) { Text("تأیید دریافت", color = Color(0xFF55D995)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { invitationDecision?.complete(false) }) { Text("رد درخواست", color = Color(0xFFE36A7A)) }
+                }
+            )
         }
         if (showSplash) {
             ShareBoxSplashScreen()
@@ -948,7 +1095,7 @@ private fun ReceiverScanPage(modifier: Modifier, status: String, onScan: () -> U
         Text("کد QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن تا اتصال امن برقرار شود.", color = Muted, textAlign = TextAlign.Center)
         Spacer(Modifier.height(22.dp))
         Button(onClick = onScan, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
-            Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("اسکن QR فرستنده")
+            Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("اسکن QR گیرنده")
         }
         Spacer(Modifier.height(14.dp))
         Text(status, color = Muted, textAlign = TextAlign.Center)
@@ -1024,7 +1171,7 @@ private fun TransferProgressPage(modifier: Modifier, title: String, progress: Fl
 
 @Composable
 private fun ReceiveCompletePage(modifier: Modifier, context: Context, names: List<String>, onDone: () -> Unit, onFiles: () -> Unit) {
-    val apkNames = names.filter { it.endsWith(".apk", ignoreCase = true) }
+    val apkNames = names.filter { it.endsWith(".apk", ignoreCase = true) || it.endsWith("-apk-set.zip", ignoreCase = true) }
     var apkUris by remember { mutableStateOf<Map<String, Uri>>(emptyMap()) }
     LaunchedEffect(names) {
         withContext(Dispatchers.IO) {
@@ -1050,13 +1197,13 @@ private fun ReceiveCompletePage(modifier: Modifier, context: Context, names: Lis
         Spacer(Modifier.height(18.dp))
         Text("دریافت کامل شد", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.height(8.dp))
-        Text("${names.size} مورد با موفقیت دریافت و در پوشه دانلودها ذخیره شد.", color = Muted, textAlign = TextAlign.Center)
+        Text("${names.size} مورد با موفقیت دریافت شد؛ تصاویر در گالری، ویدئوها در پوشه ویدئوها و سایر فایل‌ها در Downloads قرار می‌گیرند.", color = Muted, textAlign = TextAlign.Center)
         Spacer(Modifier.height(18.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 names.take(6).forEach { name ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (name.endsWith(".apk", true)) Icons.Default.Android else Icons.Default.InsertDriveFile, null, tint = Blue)
+                        Icon(if (name.endsWith(".apk", true) || name.endsWith("-apk-set.zip", true)) Icons.Default.Android else Icons.Default.InsertDriveFile, null, tint = Blue)
                         Spacer(Modifier.width(9.dp))
                         Text(name, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
                     }
@@ -1070,17 +1217,18 @@ private fun ReceiveCompletePage(modifier: Modifier, context: Context, names: Lis
                 Button(onClick = {
                     val uri = apkUris[apk]
                     if (uri != null) {
-                        try { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        catch (_: Exception) { android.widget.Toast.makeText(context, "بازکردن نصب‌کننده ممکن نشد", android.widget.Toast.LENGTH_LONG).show() }
-                    } else android.widget.Toast.makeText(context, "فایل APK پیدا نشد؛ از پوشه دانلودها بازش کن.", android.widget.Toast.LENGTH_LONG).show()
+                        if (apk.endsWith("-apk-set.zip", true)) installApkSet(context, uri)
+                        else try { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        catch (_: Exception) { Toast.makeText(context, "بازکردن نصب‌کننده ممکن نشد", Toast.LENGTH_LONG).show() }
+                    } else Toast.makeText(context, "بسته برنامه پیدا نشد؛ از پوشه دانلودها بازش کن.", Toast.LENGTH_LONG).show()
                 }, enabled = apkUris.containsKey(apk), modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF168A65)), shape = RoundedCornerShape(16.dp)) {
                     Icon(Icons.Default.InstallMobile, null); Spacer(Modifier.width(8.dp)); Text("نصب برنامه  •  ${apk}", maxLines = 1)
                 }
             }
-            Text("نصب فقط با تأیید خودتان و مجوز نصب برنامه‌های ناشناس اندروید انجام می‌شود.", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center)
+            Text("برای نصب، تأیید نهایی اندروید لازم است و ممکن است لازم باشد اجازه نصب برنامه برای ShareBox را فعال کنی.", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center)
         } else {
             Spacer(Modifier.height(10.dp))
-            Text("فایل‌ها در پوشه Downloads گوشی ذخیره شده‌اند.", color = Color(0xFF55E39A), fontSize = 12.sp)
+            Text("تصاویر در گالری، ویدئوها در پوشه ویدئوها و سایر فایل‌ها در Downloads ذخیره شده‌اند.", color = Color(0xFF55E39A), fontSize = 12.sp)
         }
         Spacer(Modifier.height(20.dp))
         OutlinedButton(onClick = onFiles, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp)) { Text("مشاهده فایل‌های دریافتی") }
@@ -2031,12 +2179,26 @@ private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: 
         }
         var finalized = false
         if (complete) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, if (name.endsWith(".apk", true)) "application/vnd.android.package-archive" else "application/octet-stream")
-                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Downloads.IS_PENDING, 1)
+            val lowerName = name.lowercase(Locale.ROOT)
+            val imageFile = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") || lowerName.endsWith(".gif") || lowerName.endsWith(".heic")
+            val videoFile = lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") || lowerName.endsWith(".webm") || lowerName.endsWith(".3gp") || lowerName.endsWith(".mov")
+            val mime = when {
+                imageFile -> when { lowerName.endsWith(".png") -> "image/png"; lowerName.endsWith(".webp") -> "image/webp"; lowerName.endsWith(".gif") -> "image/gif"; lowerName.endsWith(".heic") -> "image/heic"; else -> "image/jpeg" }
+                videoFile -> when { lowerName.endsWith(".mkv") -> "video/x-matroska"; lowerName.endsWith(".webm") -> "video/webm"; lowerName.endsWith(".3gp") -> "video/3gpp"; lowerName.endsWith(".mov") -> "video/quicktime"; else -> "video/mp4" }
+                lowerName.endsWith(".apk") -> "application/vnd.android.package-archive"
+                else -> "application/octet-stream"
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val collection = if (Build.VERSION.SDK_INT >= 29 && imageFile) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (Build.VERSION.SDK_INT >= 29 && videoFile) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    if (imageFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ShareBox")
+                    else if (videoFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/ShareBox")
+                }
+            }
+            val uri = context.contentResolver.insert(collection, values)
             if (uri != null) {
                 try {
                     context.contentResolver.openOutputStream(uri, "w").use { output ->
@@ -2045,7 +2207,7 @@ private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: 
                         output.flush()
                     }
                     if (Build.VERSION.SDK_INT >= 29) {
-                        val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                         context.contentResolver.update(uri, done, null, null)
                     }
                     partial.delete()
@@ -2181,12 +2343,26 @@ private suspend fun receiveBatchAsClient(
         }
         var finalized = false
         if (complete) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, if (name.endsWith(".apk", true)) "application/vnd.android.package-archive" else "application/octet-stream")
-                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Downloads.IS_PENDING, 1)
+            val lowerName = name.lowercase(Locale.ROOT)
+            val imageFile = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") || lowerName.endsWith(".gif") || lowerName.endsWith(".heic")
+            val videoFile = lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") || lowerName.endsWith(".webm") || lowerName.endsWith(".3gp") || lowerName.endsWith(".mov")
+            val mime = when {
+                imageFile -> when { lowerName.endsWith(".png") -> "image/png"; lowerName.endsWith(".webp") -> "image/webp"; lowerName.endsWith(".gif") -> "image/gif"; lowerName.endsWith(".heic") -> "image/heic"; else -> "image/jpeg" }
+                videoFile -> when { lowerName.endsWith(".mkv") -> "video/x-matroska"; lowerName.endsWith(".webm") -> "video/webm"; lowerName.endsWith(".3gp") -> "video/3gpp"; lowerName.endsWith(".mov") -> "video/quicktime"; else -> "video/mp4" }
+                lowerName.endsWith(".apk") -> "application/vnd.android.package-archive"
+                else -> "application/octet-stream"
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val collection = if (Build.VERSION.SDK_INT >= 29 && imageFile) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (Build.VERSION.SDK_INT >= 29 && videoFile) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    if (imageFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ShareBox")
+                    else if (videoFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/ShareBox")
+                }
+            }
+            val uri = context.contentResolver.insert(collection, values)
             if (uri != null) {
                 try {
                     context.contentResolver.openOutputStream(uri, "w").use { output ->
@@ -2195,7 +2371,7 @@ private suspend fun receiveBatchAsClient(
                         output.flush()
                     }
                     if (Build.VERSION.SDK_INT >= 29) {
-                        val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                         context.contentResolver.update(uri, done, null, null)
                     }
                     partial.delete()
@@ -2215,6 +2391,67 @@ private suspend fun receiveBatchAsClient(
     names
     } finally {
         socket?.let { activeSocket.compareAndSet(it, null); try { it.close() } catch (_: Exception) {} }
+    }
+}
+
+private fun installApkSet(context: Context, uri: Uri) {
+    CoroutineScope(Dispatchers.IO).launch {
+        var temp: File? = null
+        var sessionId = -1
+        try {
+            val archiveFile = File(context.cacheDir, "sharebox-install-${System.currentTimeMillis()}.zip")
+            temp = archiveFile
+            context.contentResolver.openInputStream(uri).use { input ->
+                requireNotNull(input) { "فایل بسته برنامه خوانده نشد" }
+                archiveFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            ZipFile(archiveFile).use { zip ->
+                val packageEntry = zip.getEntry("PACKAGE.txt") ?: throw IllegalArgumentException("اطلاعات بسته برنامه پیدا نشد")
+                val packageInfo = zip.getInputStream(packageEntry).bufferedReader().use { it.readText() }
+                val packageName = Regex("""(?m)^Package:\s*([A-Za-z0-9_.]+)""").find(packageInfo)?.groupValues?.get(1)
+                    ?: throw IllegalArgumentException("شناسه برنامه نامعتبر است")
+                val apkEntries = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".apk", true) }.toList()
+                if (apkEntries.isEmpty() || apkEntries.none { it.name.substringAfterLast('/') == "base.apk" }) {
+                    throw IllegalArgumentException("فایل اصلی برنامه در بسته وجود ندارد")
+                }
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                    setAppPackageName(packageName)
+                }
+                val installer = context.packageManager.packageInstaller
+                sessionId = installer.createSession(params)
+                installer.openSession(sessionId).use { session ->
+                    apkEntries.forEach { entry ->
+                        val safeName = entry.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                        session.openWrite(safeName, 0, entry.size).use { output ->
+                            zip.getInputStream(entry).use { input -> input.copyTo(output) }
+                            session.fsync(output)
+                        }
+                    }
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                    val callback = PendingIntent.getBroadcast(context, sessionId, Intent(context, InstallStatusReceiver::class.java), flags)
+                    session.commit(callback.intentSender)
+                }
+            }
+            withContext(Dispatchers.Main) { Toast.makeText(context, "درخواست نصب به اندروید ارسال شد؛ تأیید نصب را انجام بده.", Toast.LENGTH_LONG).show() }
+        } catch (e: Exception) {
+            if (sessionId >= 0) try { context.packageManager.packageInstaller.abandonSession(sessionId) } catch (_: Exception) {}
+            withContext(Dispatchers.Main) { Toast.makeText(context, "نصب برنامه انجام نشد: ${e.message ?: "خطای نامشخص"}", Toast.LENGTH_LONG).show() }
+        } finally { try { temp?.delete() } catch (_: Exception) {} }
+    }
+}
+
+class InstallStatusReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @Suppress("DEPRECATION")
+            val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT) as? Intent
+            confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (confirm != null) try { context.startActivity(confirm) } catch (_: Exception) {}
+        } else {
+            val message = if (status == PackageInstaller.STATUS_SUCCESS) "نصب برنامه با موفقیت انجام شد." else "نصب برنامه ناموفق بود: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()}"
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
     }
 }
 
