@@ -179,6 +179,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var pin by remember { mutableStateOf("") }
     var receiverPin by remember { mutableStateOf(TransferRuntime.receiverPin.ifBlank { newPin().also { TransferRuntime.receiverPin = it } }) }
     var receiverOn by remember { mutableStateOf(TransferRuntime.serverSocket?.isClosed == false) }
+    // Explicit session role: only the receiver creates the Wi-Fi Direct group.
+    var receiverHostMode by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var transferredBytes by remember { mutableLongStateOf(0L) }
@@ -399,11 +401,24 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 while (withContext(Dispatchers.Main) { senderPreparationPending }) delay(100)
                 val chosen = withContext(Dispatchers.Main) { files.toList() }
                 if (chosen.isEmpty()) throw IllegalStateException("فایل یا بسته برنامه‌ای برای ارسال آماده نیست.")
-                socket = Socket()
-                socket.connect(java.net.InetSocketAddress(host, INVITE_PORT), 5000)
-                socket.soTimeout = 120000
-                val output = DataOutputStream(socket.getOutputStream())
-                val input = DataInputStream(socket.getInputStream())
+                var lastInviteError: Exception? = null
+                repeat(16) {
+                    if (socket == null) {
+                        val attempt = Socket()
+                        try {
+                            attempt.connect(java.net.InetSocketAddress(host, INVITE_PORT), 2500)
+                            socket = attempt
+                        } catch (e: Exception) {
+                            lastInviteError = e
+                            try { attempt.close() } catch (_: Exception) {}
+                            delay(350)
+                        }
+                    }
+                }
+                val inviteSocket = socket ?: throw (lastInviteError ?: java.net.ConnectException("سرویس درخواست گیرنده آماده نیست"))
+                inviteSocket.soTimeout = 120000
+                val output = DataOutputStream(inviteSocket.getOutputStream())
+                val input = DataInputStream(inviteSocket.getInputStream())
                 output.writeInt(INVITE_MAGIC)
                 output.writeUTF(Build.MODEL.ifBlank { "گوشی فرستنده" }.take(80))
                 output.writeInt(chosen.size)
@@ -533,17 +548,28 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     if (!address.isNullOrBlank()) {
                         ip = address
                         TransferRuntime.receiverIp = address
-                        if (senderWaiting && info.isGroupOwner) {
-                            senderQrIp = address
-                            status = "شبکه مستقیم گیرنده آماده شد؛ فرستنده QR را اسکن کند."
-                            launchReceiverServer(address)
+                        if (receiverHostMode) {
+                            // The receiver is the group owner and has its invitation and
+                            // transfer listeners running before the sender attempts to connect.
+                            if (info.isGroupOwner) {
+                                senderQrIp = address
+                                status = "اتصال مستقیم آماده است؛ منتظر درخواست فرستنده هستیم."
+                                launchReceiverServer(address)
+                            } else {
+                                status = "گوشی گیرنده باید میزبان اتصال مستقیم باشد؛ دریافت را دوباره فعال کن."
+                            }
                         } else {
-                            status = "به ${selectedSenderName.ifBlank { "گوشی گیرنده" }} وصل شدی؛ اتصال مستقیم آماده است."
-                            val directPin = pendingDirectPin
-                            if (pendingNearbyInvite || directPin.length == 6) {
-                                pendingNearbyInvite = false
-                                pendingDirectPin = ""
-                                beginDirectInvite(address, directPin)
+                            // Sender must join the receiver's group; it must never host its own group.
+                            if (info.isGroupOwner) {
+                                status = "نقش اتصال نامعتبر است؛ اتصال را لغو و دوباره به گوشی گیرنده وصل شو."
+                            } else {
+                                status = "به ${selectedSenderName.ifBlank { "گوشی گیرنده" }} وصل شدی؛ درخواست تأیید ارسال می‌شود."
+                                val directPin = pendingDirectPin
+                                if (pendingNearbyInvite || directPin.length == 6) {
+                                    pendingNearbyInvite = false
+                                    pendingDirectPin = ""
+                                    beginDirectInvite(address, directPin)
+                                }
                             }
                         }
                     }
@@ -572,7 +598,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     val wifiPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.all { it }) {
             when (wifiPermissionPurpose) {
-                "receiver", "sender" -> wifiDirectController.createReceiverGroup()
+                "receiver" -> wifiDirectController.createReceiverGroup()
                 else -> wifiDirectController.discover()
             }
         } else status = "مجوز لازم برای Wi-Fi Direct داده نشد."
@@ -646,18 +672,14 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val scannedPin = scanned.getQueryParameter("pin").orEmpty()
                 val scannedDevice = scanned.getQueryParameter("device").orEmpty()
                 if (scanned.scheme == "sharebox" && scannedPin.length == 6) {
-                    val existingOwnerIp = if (wifiDirectInfo?.groupFormed == true) wifiDirectInfo?.groupOwnerAddress?.hostAddress.orEmpty() else ""
+                    receiverHostMode = false
                     pendingDirectPin = scannedPin
                     pendingDirectDevice = scannedDevice
                     pendingDirectConnectRequested = false
-                    status = "QR گیرنده خوانده شد؛ در حال اتصال مستقیم..."
-                    if (existingOwnerIp.isNotBlank() && wifiDirectInfo?.isGroupOwner == false) {
-                        pendingDirectPin = ""
-                        beginDirectInvite(existingOwnerIp, scannedPin)
-                    } else {
-                        tab = 13
-                        discoverWifiDirect()
-                    }
+                    pendingNearbyInvite = false
+                    status = "QR گیرنده خوانده شد؛ در حال پیدا کردن همان گوشی از طریق Wi-Fi Direct..."
+                    tab = 13
+                    discoverWifiDirect()
                 } else status = "QR معتبر ShareBox نیست."
             } catch (_: Exception) { status = "خواندن QR ناموفق بود." }
         }
@@ -686,6 +708,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
 
 
     fun startReceiverHost() {
+        receiverHostMode = true
+        receiverOn = true
         try { invitationServerSocket?.close() } catch (_: Exception) {}
         invitationServerSocket = null
         senderQrPin = newPin()
@@ -695,9 +719,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         try { senderServer?.close() } catch (_: Exception) {}
         senderServerStarted = false
         senderWaiting = true
+        receiverOn = true
         receiverConnected = false
         senderQrIp = ""
         tab = 10
+        // Bind invitation + transfer sockets before advertising the receiver to peers.
+        launchReceiverServer("")
         startTransferForeground(context, "ShareBox آماده دریافت است")
         wifiPermissionPurpose = "receiver"
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
@@ -717,22 +744,13 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
         try { senderServer?.close() } catch (_: Exception) {}
         senderServerStarted = false
-        senderWaiting = true
+        receiverHostMode = false
+        senderWaiting = false
         senderConnected = false
         senderQrIp = ""
         senderPreparationPending = allowPreparingApps
-        tab = 10
-        // Start listening and render the QR immediately; Wi-Fi Direct negotiation
-        // continues in parallel and updates the address when the group is formed.
-        launchSenderServer("")
-        startTransferForeground(context, "ShareBox آماده اتصال مستقیم است")
-        wifiPermissionPurpose = "sender"
-        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
-            wifiDirectController.createReceiverGroup()
-        } else {
-            wifiPermissionLauncher.launch(arrayOf(permission))
-        }
+        tab = 6
+        status = "فایل‌ها آماده‌اند؛ روش اتصال را انتخاب کن."
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Purple, secondary = Blue, background = Bg, surface = Panel, onSurface = Color.White)) {
@@ -896,15 +914,14 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 6 -> ConnectionOptionsPage(
                     Modifier.padding(padding),
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
-                    onFindPhone = { selectedSenderName = ""; tab = 13; discoverWifiDirect() }
+                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; tab = 13; discoverWifiDirect() }
                 )
                 13 -> NearbySearchPage(
                     Modifier.padding(padding), wifiDirectPeers.toList(), status, selectedSenderName,
                     onRefresh = { discoverWifiDirect() },
                     onConnect = {
                         device ->
-                        pendingDirectPin = ""
-                        pendingNearbyInvite = true
+                        pendingNearbyInvite = pendingDirectPin.length != 6
                         pendingDirectConnectRequested = true
                         selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }
                         status = "در حال اتصال به ${selectedSenderName}؛ پس از اتصال، درخواست تأیید برای گیرنده فرستاده می‌شود."

@@ -49,7 +49,7 @@ class WifiDirectController(
             addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
             addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
         }
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         registered = true
     }
 
@@ -75,15 +75,22 @@ class WifiDirectController(
                 return
             }
         }
+        // Clear a stale P2P group left by a previous attempt before starting discovery.
+        manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() = startPeerDiscovery()
+            override fun onFailure(reason: Int) = startPeerDiscovery()
+        })
+    }
+
+    private fun startPeerDiscovery() {
         manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                onStatus("جست‌وجوی Wi-Fi Direct شروع شد؛ چند لحظه صبر کن…")
-                // Fetch the current cache immediately as well as listening for peer-change broadcasts.
+                onStatus("جست‌وجوی مستقیم گوشی‌های نزدیک شروع شد؛ لازم نیست به یک مودم مشترک وصل باشید.")
                 refreshPeers()
             }
             override fun onFailure(reason: Int) {
                 val detail = when (reason) {
-                    WifiP2pManager.BUSY -> "سیستم Wi-Fi مشغول است؛ Wi-Fi را یک‌بار خاموش و روشن کن."
+                    WifiP2pManager.BUSY -> "سیستم Wi-Fi مشغول است؛ چند ثانیه صبر کن و دوباره جست‌وجو کن."
                     WifiP2pManager.ERROR -> "خطای داخلی Wi-Fi Direct رخ داد."
                     WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی از Wi-Fi Direct پشتیبانی نمی‌کند."
                     else -> "کد خطا: $reason"
@@ -107,7 +114,11 @@ class WifiDirectController(
             onStatus("مجوز دستگاه‌های نزدیک لازم است.")
             return
         }
-        val config = WifiP2pConfig().apply { deviceAddress = device.deviceAddress }
+        // The receiver creates the group; prefer the remote peer as group owner.
+        val config = WifiP2pConfig().apply {
+            deviceAddress = device.deviceAddress
+            groupOwnerIntent = 0
+        }
         manager.connect(channel, config, object : WifiP2pManager.ActionListener {
             override fun onSuccess() { onStatus("درخواست اتصال به ${device.deviceName} ارسال شد؛ تأیید گوشی مقابل را انجام بده.") }
             override fun onFailure(reason: Int) { onStatus("اتصال Wi-Fi Direct ناموفق بود (کد $reason).") }
@@ -120,9 +131,18 @@ class WifiDirectController(
             onStatus("برای ساخت شبکه Wi-Fi Direct، مجوز دستگاه‌های نزدیک لازم است.")
             return
         }
+        // A previous failed session may have left a group behind. Remove it first,
+        // then make this receiver the group owner for the new independent session.
+        manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() = createFreshReceiverGroup()
+            override fun onFailure(reason: Int) = createFreshReceiverGroup()
+        })
+    }
+
+    private fun createFreshReceiverGroup() {
         manager.createGroup(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { onStatus("شبکه مستقیم ShareBox ساخته شد؛ گوشی فرستنده می‌تواند جست‌وجو کند.") }
-            override fun onFailure(reason: Int) { onStatus("ساخت شبکه Wi-Fi Direct ناموفق بود (کد $reason).") }
+            override fun onSuccess() { onStatus("گوشی گیرنده میزبان اتصال مستقیم شد؛ فرستنده می‌تواند QR را اسکن کند یا گوشی را پیدا کند.") }
+            override fun onFailure(reason: Int) { onStatus("ساخت اتصال مستقیم ناموفق بود (کد $reason). Wi-Fi را روشن کن و دوباره تلاش کن.") }
         })
     }
 

@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "2.19-receiver-approval"
+        versionCode = 20
+        versionName = "2.20-direct-p2p-fix"
     }
     buildFeatures { compose = true }
     compileOptions {
