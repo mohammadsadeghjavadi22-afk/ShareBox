@@ -13,8 +13,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "2.40.1"
+        versionCode = 45
+        versionName = "2.40.5"
     }
     buildFeatures { compose = true }
     compileOptions {

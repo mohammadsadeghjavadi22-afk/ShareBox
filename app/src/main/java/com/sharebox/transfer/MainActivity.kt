@@ -465,8 +465,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var tab by remember { mutableIntStateOf(0) }
     val languagePrefs = remember { context.getSharedPreferences("sharebox_settings", Context.MODE_PRIVATE) }
     var appLanguage by remember { mutableStateOf(languagePrefs.getString("app_language", "fa")?.takeIf { it in setOf("fa", "en", "ar") } ?: "fa") }
-    val profileOptions = remember { (1..30).map { "ShareBox Phone %02d".format(Locale.US, it) } }
-    var deviceProfile by remember { mutableStateOf(languagePrefs.getString("device_profile", "")?.takeIf { it in profileOptions } ?: Build.MODEL.ifBlank { profileOptions.first() }) }
+    // Keep the real Android model name; the user customizes only the round avatar.
+    val deviceProfile = remember { Build.MODEL.ifBlank { "Android" } }
+    val avatarOptions = remember { listOf("🙂", "😎", "🤖", "🐱", "🐼", "🦊", "🐸", "🐵", "🐻", "🐯", "🦁", "🐨", "🐰", "🐧", "🦉", "🦄", "🐙", "🦋", "🌸", "🌻", "⭐", "🌙", "🔥", "💎", "🚀", "🎧", "⚽", "🎮", "🍀", "🌈") }
+    var avatarIndex by remember { mutableIntStateOf(languagePrefs.getInt("device_avatar", 0).coerceIn(0, 29)) }
     var languageSearch by remember { mutableStateOf("") }
     var files by remember { mutableStateOf(listOf<PickedFile>()) }
     var ip by remember { mutableStateOf(TransferRuntime.receiverIp.ifBlank { localIp(context).orEmpty() }) }
@@ -603,6 +605,51 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     val firstRunPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val denied = result.filterValues { !it }.keys
         if (denied.isNotEmpty()) status = "بعضی مجوزها داده نشدند؛ ممکن است اسکن QR یا کشف گوشی‌ها به مجوز مربوط نیاز داشته باشد."
+    }
+    var nearbyPermissionAction by remember { mutableStateOf("") }
+    var shouldCreateReceiverGroup by remember { mutableStateOf(false) }
+    val nearbyPermissionsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val wifiPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        val wifiGranted = ContextCompat.checkSelfPermission(context, wifiPermission) == PackageManager.PERMISSION_GRANTED
+        val bluetoothPermissions = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE) else emptyList()
+        val bluetoothGranted = bluetoothPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+        when (nearbyPermissionAction) {
+            "advertise" -> {
+                // Wi-Fi Direct and Nearby share the Wi-Fi-nearby/location permission.
+                // Start QR hosting even if the user declines optional Bluetooth permissions.
+                if (wifiGranted) shouldCreateReceiverGroup = true
+                else status = "برای QR با Wi-Fi Direct مجوز دستگاه‌های نزدیک لازم است."
+                if (bluetoothGranted && wifiGranted) nearbyController.startAdvertising("${avatarIndex}|${deviceProfile.take(24)}")
+                else if (!bluetoothGranted) status = "QR می‌تواند مستقل کار کند؛ برای روش گوشی‌های نزدیک مجوز بلوتوث را هم فعال کن."
+            }
+            "discover" -> {
+                if (bluetoothGranted && wifiGranted) nearbyController.startDiscovery()
+                else status = "برای پیدا کردن گوشی‌های نزدیک، مجوزهای بلوتوث و دستگاه‌های نزدیک لازم‌اند."
+            }
+        }
+        nearbyPermissionAction = ""
+    }
+    fun requestNearbyPermissions(action: String) {
+        val required = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            if (Build.VERSION.SDK_INT >= 31) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+                add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+        }
+        val missing = required.distinct().filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            if (action == "advertise") {
+                nearbyController.startAdvertising("${avatarIndex}|${deviceProfile.take(24)}")
+                shouldCreateReceiverGroup = true
+            } else if (action == "discover") nearbyController.startDiscovery()
+        } else {
+            nearbyPermissionAction = action
+            nearbyPermissionsLauncher.launch(missing.toTypedArray())
+        }
     }
     LaunchedEffect(Unit) {
         val firstRun = !firstRunPermissionPrefs.getBoolean("asked", false)
@@ -1012,6 +1059,13 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             onLocalDeviceAddress = { address -> receiverP2pAddress = address }
         )
     }
+    LaunchedEffect(shouldCreateReceiverGroup) {
+        if (shouldCreateReceiverGroup) {
+            shouldCreateReceiverGroup = false
+            wifiDirectController.createReceiverGroup()
+        }
+    }
+
     // Keep refreshing the Wi-Fi Direct peer list after a QR scan. Some Android
     // vendors do not reliably emit PEERS_CHANGED after the first discovery call.
     LaunchedEffect(pendingDirectPin, pendingDirectConnectRequested) {
@@ -1146,9 +1200,20 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     status = "QR خوانده شد؛ در حال اتصال مستقیم به همان گوشی..."
                     tab = 15
                     wifiDirectPeers.clear()
-                    // QR connection requires a Wi-Fi Direct peer discovery before connect().
-                    // NSD discovery alone only finds TCP services and cannot establish a P2P group.
-                    wifiDirectController.discover()
+                    // Prefer the exact Wi-Fi Direct address embedded in the QR. This
+                    // avoids waiting for Android's often-delayed peer list after scanning.
+                    // If the OS masks the address or rejects it, fall back to discovery.
+                    val usableP2pAddress = scannedP2pAddress.isNotBlank() && !scannedP2pAddress.equals("02:00:00:00:00:00", true)
+                    if (usableP2pAddress) {
+                        pendingDirectConnectRequested = true
+                        selectedSenderName = scannedDevice.ifBlank { "گوشی دریافت‌کننده" }
+                        wifiDirectController.connectAddress(scannedP2pAddress, selectedSenderName) {
+                            pendingDirectConnectRequested = false
+                            wifiDirectController.discover()
+                        }
+                    } else {
+                        wifiDirectController.discover()
+                    }
                 } else status = "QR معتبر ShareBox نیست یا اطلاعات اتصال آن ناقص است."
             } catch (_: Exception) { status = "خواندن QR ناموفق بود." }
         }
@@ -1199,14 +1264,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         // Bind invitation + transfer sockets before advertising the receiver to peers.
         launchReceiverServer("")
         startTransferForeground(context, "ShareBox آماده دریافت است")
-        nearbyController.startAdvertising(deviceProfile)
-        wifiPermissionPurpose = "receiver"
-        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
-            wifiDirectController.createReceiverGroup()
-        } else {
-            wifiPermissionLauncher.launch(arrayOf(permission))
-        }
+        // Request the shared Wi-Fi/nearby permission and optional Bluetooth permissions
+        // only once. The previous code launched two permission dialogs concurrently,
+        // which could leave QR receiver setup waiting indefinitely on some Android builds.
+        requestNearbyPermissions("advertise")
     }
 
     fun startSenderHost(allowPreparingApps: Boolean = false) {
@@ -1267,12 +1328,14 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onReceive = { startReceiverHost() },
                     onFiles = { tab = 5 })
                 8 -> SettingsPage(Modifier.padding(padding), status,
-                    versionName = "2.40.1",
+                    versionName = "2.40.5",
                     languageLabel = when (appLanguage) { "en" -> "English"; "ar" -> "العربية"; else -> "فارسی" },
                     onLanguage = { languageSearch = ""; tab = 16 },
                     profileName = deviceProfile,
-                    profiles = profileOptions,
-                    onProfile = { value -> deviceProfile = value; languagePrefs.edit().putString("device_profile", value).apply() },
+                    avatar = avatarOptions[avatarIndex],
+                    avatarOptions = avatarOptions,
+                    selectedAvatar = avatarIndex,
+                    onAvatar = { value -> avatarIndex = value; languagePrefs.edit().putInt("device_avatar", value).apply() },
                     onHelp = { status = "برای انتقال، گوشی دریافت‌کننده باید آماده باشد و فرستنده QR را اسکن کند." })
                 16 -> LanguagePage(
                     modifier = Modifier.padding(padding),
@@ -1416,16 +1479,16 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 6 -> ConnectionOptionsPage(
                     Modifier.padding(padding),
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
-                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; nearbyPeers.clear(); tab = 13; nearbyController.startDiscovery() }
+                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; nearbyPeers.clear(); tab = 13; requestNearbyPermissions("discover") }
                 )
                 13 -> NearbySearchPage(
                     Modifier.padding(padding), nearbyPeers.toList(), status, selectedSenderName,
-                    onRefresh = { nearbyPeers.clear(); nearbyController.startDiscovery() },
+                    onRefresh = { nearbyPeers.clear(); requestNearbyPermissions("discover") },
                     onConnect = { peer ->
                         selectedSenderName = peer.name
                         status = "در حال اتصال Nearby به ${peer.name}؛ انتقال پس از اتصال شروع می‌شود."
                         tab = 15
-                        nearbyController.requestConnection(peer, deviceProfile)
+                        nearbyController.requestConnection(peer, "${avatarIndex}|${deviceProfile.take(24)}")
                     },
                     onBack = { nearbyController.stopDiscovery(); tab = 6 }
                 )
@@ -1894,7 +1957,9 @@ private fun NearbySearchPage(
             peers.forEach { device ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { onConnect(device) }) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PhoneAndroid, null, tint = Blue, modifier = Modifier.size(28.dp))
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0xFF28243B)), contentAlignment = Alignment.Center) {
+                            Text(device.avatar, fontSize = 23.sp)
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
@@ -1975,8 +2040,7 @@ private fun SendSelectionPage(
 }
 
 @Composable
-private fun SettingsPage(modifier: Modifier, status: String, versionName: String, languageLabel: String, onLanguage: () -> Unit, profileName: String, profiles: List<String>, onProfile: (String) -> Unit, onHelp: () -> Unit) {
-    var profileExpanded by remember { mutableStateOf(false) }
+private fun SettingsPage(modifier: Modifier, status: String, versionName: String, languageLabel: String, onLanguage: () -> Unit, profileName: String, avatar: String, avatarOptions: List<String>, selectedAvatar: Int, onAvatar: (Int) -> Unit, onHelp: () -> Unit) {
     Column(modifier.fillMaxSize().padding(20.dp)) {
         Text("تنظیمات ShareBox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
@@ -1990,16 +2054,28 @@ private fun SettingsPage(modifier: Modifier, status: String, versionName: String
         Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("پروفایل گوشی", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("نام نمایشی گوشی برای اتصال و QR", color = Muted, fontSize = 11.sp)
-                Box {
-                    TextButton(onClick = { profileExpanded = true }) {
-                        Text(profileName, color = Blue)
-                        Icon(Icons.Default.ArrowDropDown, null, tint = Blue)
+                Text("تصویر پروفایل گوشی", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("نام گوشی همان نام واقعی دستگاه است و تغییر نمی‌کند.", color = Muted, fontSize = 11.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+                    Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF28243B)), contentAlignment = Alignment.Center) {
+                        Text(avatar, fontSize = 25.sp)
                     }
-                    DropdownMenu(expanded = profileExpanded, onDismissRequest = { profileExpanded = false }) {
-                        profiles.forEach { option ->
-                            DropdownMenuItem(text = { Text(option) }, onClick = { onProfile(option); profileExpanded = false })
+                    Spacer(Modifier.width(12.dp))
+                    Text(profileName, color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+                Text("انتخاب آواتار", color = Muted, fontSize = 11.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    avatarOptions.chunked(6).forEachIndexed { rowIndex, rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowItems.forEachIndexed { columnIndex, item ->
+                                val index = rowIndex * 6 + columnIndex
+                                Box(Modifier.size(42.dp).clip(CircleShape)
+                                    .background(if (selectedAvatar == index) Purple.copy(alpha = 0.35f) else Color(0xFF28243B))
+                                    .border(if (selectedAvatar == index) 2.dp else 1.dp, if (selectedAvatar == index) Blue else Color(0xFF49445B), CircleShape)
+                                    .clickable { onAvatar(index) }, contentAlignment = Alignment.Center) {
+                                    Text(item, fontSize = 23.sp)
+                                }
+                            }
                         }
                     }
                 }

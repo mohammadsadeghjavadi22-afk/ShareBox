@@ -2,6 +2,9 @@ package com.sharebox.transfer
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import android.Manifest
+import androidx.core.content.ContextCompat
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.net.wifi.WifiManager
@@ -39,7 +42,7 @@ import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-internal data class NearbyPeer(val endpointId: String, val name: String)
+internal data class NearbyPeer(val endpointId: String, val name: String, val avatar: String = "📱")
 internal data class NearbyOutgoingFile(val uri: Uri, val name: String, val size: Long, val mimeType: String)
 
 /** Independent Google Nearby Connections transport. QR/Wi-Fi Direct never calls this class. */
@@ -158,8 +161,9 @@ internal class NearbyConnectionsController(
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
             // Nearby provides an encrypted channel and symmetric acceptance. Keep the
             // authentication token visible in status so the session can be checked.
-            endpointNames[endpointId] = info.endpointName
-            reportStatus("درخواست امن از ${info.endpointName}؛ کد تطبیق: ${info.authenticationToken}")
+            val remoteProfile = decodeProfile(info.endpointName)
+            endpointNames[endpointId] = remoteProfile.first
+            reportStatus("درخواست امن از ${remoteProfile.first}؛ کد تطبیق: ${info.authenticationToken}")
             client.acceptConnection(endpointId, payloadCallback)
                 .addOnSuccessListener { reportStatus("اتصال Nearby با ${info.endpointName} در حال تکمیل است…") }
                 .addOnFailureListener { reportStatus("پذیرش اتصال Nearby ناموفق بود: ${it.message}") }
@@ -186,17 +190,45 @@ internal class NearbyConnectionsController(
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-            onPeerFound(NearbyPeer(endpointId, info.endpointName.ifBlank { "گوشی ShareBox" }))
+            val remoteProfile = decodeProfile(info.endpointName)
+            onPeerFound(NearbyPeer(endpointId, remoteProfile.first.ifBlank { "گوشی ShareBox" }, remoteProfile.second))
         }
         override fun onEndpointLost(endpointId: String) = onPeerLost(endpointId)
     }
 
+    private fun decodeProfile(raw: String): Pair<String, String> {
+        val parts = raw.split('|', limit = 2)
+        val avatarIndex = parts.firstOrNull()?.toIntOrNull()?.coerceIn(0, 29) ?: -1
+        val name = parts.getOrNull(1).orEmpty().ifBlank { raw.ifBlank { "Android" } }
+        val avatars = listOf("🙂", "😎", "🤖", "🐱", "🐼", "🦊", "🐸", "🐵", "🐻", "🐯", "🦁", "🐨", "🐰", "🐧", "🦉", "🦄", "🐙", "🦋", "🌸", "🌻", "⭐", "🌙", "🔥", "💎", "🚀", "🎧", "⚽", "🎮", "🍀", "🌈")
+        return name to avatars.getOrElse(avatarIndex) { "📱" }
+    }
+
+    private fun hasNearbyPermissions(): Boolean {
+        val required = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        val missing = required.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) {
+            reportStatus("برای اتصال گوشی‌های نزدیک مجوز بلوتوث و دستگاه‌های نزدیک لازم است؛ از پنجره مجوز ShareBox آن‌ها را فعال کن.")
+            return false
+        }
+        return true
+    }
+
     private fun radiosReady(): Boolean {
+        if (!hasNearbyPermissions()) return false
         val bluetooth = if (android.os.Build.VERSION.SDK_INT >= 31) {
             (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         } else BluetoothAdapter.getDefaultAdapter()
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        if (bluetooth != null && !bluetooth.isEnabled) {
+        if (bluetooth == null) {
+            reportStatus("این گوشی آداپتور بلوتوث قابل‌دسترسی ندارد؛ Nearby روی این دستگاه قابل اجرا نیست.")
+            return false
+        }
+        if (!bluetooth.isEnabled) {
             reportStatus("برای Nearby بلوتوث را از تنظیمات گوشی روشن کن.")
             return false
         }
@@ -226,6 +258,7 @@ internal class NearbyConnectionsController(
     }
 
     fun requestConnection(peer: NearbyPeer, localName: String) {
+        if (!radiosReady()) return
         client.requestConnection(localName.take(80).ifBlank { "ShareBox" }, peer.endpointId, lifecycleCallback)
             .addOnFailureListener { reportStatus("درخواست اتصال به ${peer.name} ناموفق بود: ${it.message}") }
     }
