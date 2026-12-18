@@ -1,18 +1,13 @@
 {
-  "version": "2.21-p2p-network-binding",
+  "version": "2.22-direct-transfer-flow",
   "static_checks": {
-    "qr_and_nearby_are_separate_entry_points": true,
-    "receiver_is_only_device_that_creates_p2p_group": true,
-    "sender_joins_receiver_group": true,
-    "receiver_invitation_server_starts_before_p2p_negotiation": true,
-    "invitation_connect_retries_transient_startup_race": true,
-    "qr_pin_is_preserved_when_user_selects_peer_manually": true,
-    "receiver_can_accept_or_reject_before_transfer": true,
-    "outgoing_invitation_socket_attempts_p2p_network_binding": true,
-    "outgoing_transfer_sockets_attempt_p2p_network_binding": true,
-    "same_router_or_shared_wifi_not_required_by_wifi_direct": true
+    "qr_scan_routes_to_connecting_screen": true,
+    "qr_path_skips_manual_peer_picker": true,
+    "nearby_picker_is_separate_from_qr": true,
+    "receiver_invitation_auto_acknowledges_after_receive_mode_enabled": true,
+    "sender_starts_transfer_after_session_handshake": true,
+    "selection_cta_enters_transfer_methods": true
   },
-  "apk_build": "not_run: Gradle/Android SDK unavailable in this environment",
-  "two_device_test": "not_run: physical Android devices unavailable",
-  "notes": "The P2P socket binding is a source-level fix. Runtime behavior, OEM-specific Wi-Fi Direct routing, invitation approval, and complete file transfer still require build and physical-device validation."
+  "build": "not_run_no_gradle_wrapper_or_android_sdk_in_environment",
+  "two_device_test": "not_run_requires_physical_android_devices"
 }

@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "2.21-p2p-network-binding"
+        versionCode = 22
+        versionName = "2.22-direct-transfer-flow"
     }
     buildFeatures { compose = true }
     compileOptions {
