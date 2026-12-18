@@ -1,13 +1,21 @@
 {
-  "version": "2.22-direct-transfer-flow",
-  "static_checks": {
-    "qr_scan_routes_to_connecting_screen": true,
-    "qr_path_skips_manual_peer_picker": true,
-    "nearby_picker_is_separate_from_qr": true,
-    "receiver_invitation_auto_acknowledges_after_receive_mode_enabled": true,
-    "sender_starts_transfer_after_session_handshake": true,
-    "selection_cta_enters_transfer_methods": true
+  "version": "2.25",
+  "language_support": {
+    "default": "fa",
+    "available": ["fa", "en", "ar"],
+    "preference_persistence": "implemented",
+    "compose_text_translation": "implemented_for_app_ui_strings",
+    "layout_direction": {"fa": "rtl", "ar": "rtl", "en": "ltr"}
   },
-  "build": "not_run_no_gradle_wrapper_or_android_sdk_in_environment",
-  "two_device_test": "not_run_requires_physical_android_devices"
+  "static_checks": {
+    "source_files_updated": true,
+    "manifest_rtl_enabled": true,
+    "version_code_incremented": true
+  },
+  "apk_build": "not_run",
+  "two_device_test": "not_run",
+  "notes": [
+    "Keyboard language remains controlled by Android and the selected keyboard app.",
+    "File names, installed app names, and device names are intentionally not translated."
+  ]
 }

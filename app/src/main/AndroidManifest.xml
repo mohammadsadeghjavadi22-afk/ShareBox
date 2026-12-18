@@ -24,6 +24,7 @@
     </queries>
 
     <application
+        android:supportsRtl="true"
         android:allowBackup="true"
         android:label="ShareBox"
         android:icon="@mipmap/ic_launcher"

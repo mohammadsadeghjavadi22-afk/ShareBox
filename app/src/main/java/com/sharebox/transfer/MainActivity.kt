@@ -54,6 +54,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import java.io.DataInputStream
@@ -168,12 +174,257 @@ private data class PendingTransfer(val id: String, val name: String, val receive
 private data class NearbyDevice(val name: String, val host: String, val port: Int)
 private const val NSD_SERVICE_TYPE = "_sharebox._tcp."
 
+private val LocalShareBoxLanguage = staticCompositionLocalOf { "fa" }
+
+private val shareBoxTranslations = mapOf(
+    "en" to mapOf(
+        "انتقال سریع فایل بین گوشی‌ها" to "Fast file transfer between phones", "خانه" to "Home", "تنظیمات" to "Settings",
+        "انتقال سریع، امن و آسان فایل‌ها" to "Fast, secure and easy file transfer", "در حال آماده‌سازی…" to "Preparing…",
+        "ShareBox آماده انتقال" to "ShareBox is ready", "فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن." to "Move files and apps quickly and securely between two phones.",
+        "حالت دریافت فعال است" to "Receiving is active", "اتصال محلی آماده" to "Local connection ready", "دریافت فایل" to "Receive files",
+        "کد QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن تا اتصال امن برقرار شود." to "Scan the QR code shown on the receiving phone to connect securely.",
+        "اسکن QR گیرنده" to "Scan receiver QR", "منتظر اتصال گوشی فرستنده" to "Waiting for sender", "آماده دریافت" to "Ready to receive",
+        "گوشی فرستنده این QR را اسکن کند" to "Sender: scan this QR", "کد اتصال:" to "Connection code:", "آماده دریافت فایل و برنامه" to "Ready to receive files and apps",
+        "لغو" to "Cancel", "پیشرفت انتقال" to "Transfer progress", "در حال اتصال" to "Connecting", "لغو اتصال" to "Cancel connection",
+        "اتصال امن برقرار شد" to "Secure connection established", "حجم انتقال‌یافته" to "Transferred", "انتقال کامل شد" to "Transfer complete",
+        "دریافت کامل شد" to "Receive complete", "بازگشت به خانه" to "Back to home", "مشاهده فایل‌های دریافتی" to "View received files",
+        "ارسال فایل" to "Send files", "انتخاب فایل از گوشی" to "Choose files from phone", "پاک‌کردن صف" to "Clear queue",
+        "هنوز فایلی انتخاب نشده است." to "No files selected yet.", "اتصال به گیرنده" to "Connect to receiver", "شروع ارسال" to "Start sending",
+        "در حال ارسال..." to "Sending...", "لغو انتقال فعال" to "Cancel active transfer", "توقف دریافت" to "Stop receiving",
+        "فعال‌کردن دریافت و ساخت QR" to "Enable receiving and create QR", "اتصال دستگاه‌ها" to "Connect devices",
+        "یافتن گوشی دیگر" to "Find nearby phone", "گوشی‌های پیدا‌شده" to "Found devices", "جست‌وجوی دوباره" to "Search again",
+        "انتخاب موارد ارسالی" to "Select items to send", "برنامه‌ها" to "Apps", "فایل‌ها" to "Files", "به‌روزرسانی" to "Refresh",
+        "انتخاب فایل‌ها" to "Choose files", "ورود به بخش انتقال" to "Go to transfer", "تنظیمات ShareBox" to "ShareBox settings",
+        "اتصال و شبکه" to "Connection and network", "راهنمای اتصال" to "Connection help", "زبان برنامه" to "App language",
+        "تغییر زبان" to "Change language", "درباره برنامه" to "About", "انتخاب زبان" to "Choose language",
+        "جست‌وجوی زبان" to "Search languages", "زبانی پیدا نشد." to "No language found.", "برنامه‌های نصب‌شده" to "Installed apps",
+        "آماده‌سازی APK" to "Prepare APK", "تاریخچه انتقال" to "Transfer history", "پاک‌کردن" to "Clear",
+        "هنوز انتقالی ثبت نشده است." to "No transfers recorded yet.", "مرکز امکانات ShareBox" to "ShareBox features",
+        "مدیریت فایل‌های دریافتی" to "Manage received files", "فایل‌های کامل" to "Completed files", "انتقال‌های نیمه‌تمام" to "Incomplete transfers",
+        "هنوز فایلی دریافت نشده است." to "No files received yet.", "بازگشت" to "Back", "فارسی" to "Persian", "انگلیسی" to "English", "عربی" to "Arabic",
+        "گوشی دریافت‌کننده شناسایی شد" to "Receiver found",
+        "برای اتصال، QR صفحه دریافت را اسکن کن." to "Scan the receiver's QR code to connect.",
+        "اتصال امن محلی آماده است" to "Secure local connection is ready",
+        "اسکن QR گوشی دریافت‌کننده" to "Scan receiver QR",
+        "در حال دریافت فایل‌ها..." to "Receiving files...",
+        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند." to "Keep this page open and show the QR code to the sender. Incoming transfers start automatically when receiving is enabled.",
+        "اسکن این کد با گوشی فرستنده" to "Scan this code with the sender phone",
+        "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
+        "شبکه محلی آماده است" to "Local network is ready",
+        "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "Enabling receiving automatically creates a connection QR code.",
+        "اتصال دستگاه‌ها" to "Connect devices",
+        "برای انتقال مستقیم، یکی از دو روش زیر را انتخاب کن. به اینترنت یا مودم مشترک نیاز نیست." to "Choose one of the methods below for direct transfer. Internet or a shared router is not required.",
+        "اسکن QR" to "Scan QR",
+        "QR گوشی دریافت‌کننده را با این گوشی اسکن کن." to "Scan the receiver's QR code with this phone.",
+        "اسکن کد QR" to "Scan QR code",
+        "یا اگر نمی‌خواهی QR اسکن کنی:" to "Or, if you prefer not to scan a QR code:",
+        "ورود به بخش گوشی‌های نزدیک" to "Open nearby devices",
+        "هر دو گوشی باید Wi‑Fi و قابلیت Wi‑Fi Direct را روشن داشته باشند." to "Both phones must have Wi-Fi and Wi-Fi Direct enabled.",
+        "منتظر پیدا شدن گوشی دریافت‌کننده هستیم" to "Waiting to find the receiving phone",
+        "برای اتصال، گوشی دریافت‌کننده را انتخاب کن:" to "Select the receiving phone to connect:",
+        "گوشی ناشناس" to "Unknown phone",
+        "دستگاه نزدیک ShareBox" to "Nearby ShareBox device",
+        "انتخاب" to "Select",
+        "گوشی انتخاب‌شده: $selectedName" to "Selected phone: $selectedName",
+        "برنامه‌ها و فایل‌ها را انتخاب کن؛ سپس تأیید را بزن." to "Select apps and files, then confirm.",
+        "انتخاب‌شده: ${selectedApps.size}" to "Selected: ${selectedApps.size}",
+        "$fileCount فایل انتخاب شده" to "$fileCount files selected",
+        "می‌توانی چند فایل را از حافظه گوشی انتخاب کنی." to "You can choose multiple files from your phone storage.",
+        "برای انتقال محلی، هر دو گوشی باید در یک شبکه باشند یا از Wi-Fi Direct استفاده کنند." to "For local transfer, both phones must be on the same network or use Wi-Fi Direct.",
+        "انتقال سریع، امن و آسان فایل‌ها" to "Fast, secure and easy file transfer",
+        "اشتراک‌گذاری هوشمند" to "Smart sharing",
+        "بدون نیاز به اینترنت؛ با اتصال محلی و ابزارهای ShareBox" to "No internet required; uses local connection and ShareBox tools",
+        "اتصال و انتقال" to "Connection and transfer",
+        "مدیریت و ابزارها" to "Management and tools",
+        "ابزارهای انتقال، اتصال و مدیریت فایل در یک نگاه" to "Transfer, connection and file management tools at a glance",
+        "فایل‌های کامل و انتقال‌های قابل‌بازیابی" to "Completed files and recoverable transfers",
+        "دریافت‌شده ${formatSize(item.received)} از ${formatSize(item.total)}" to "Received ${formatSize(item.received)} of ${formatSize(item.total)}",
+        "فضای تبلیغات ShareBox" to "ShareBox ad space",
+        "جایگاه آماده اتصال به شبکه تبلیغاتی" to "Space ready to connect to an ad network",
+        "QR پس از آماده‌شدن اتصال نمایش داده می‌شود" to "QR appears when the connection is ready",
+        "فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن." to "Transfer files and apps quickly and securely between two phones.",
+        "برای ارسال، فایل APK برنامه ساخته می‌شود." to "An APK file will be prepared for sending.",
+        "برنامه‌ای پیدا نشد. دکمه به‌روزرسانی را بزن." to "No apps found. Tap refresh.",
+        "انتقال: " to "Sent: ",
+        "در حال جست‌وجوی گوشی‌ها…" to "Searching for phones…",
+        "آماده اتصال" to "Ready to connect",
+        "دریافت خاموش است" to "Receiving is off",
+        "در حال ارسال فایل‌ها..." to "Sending files...",
+        "ارسال " to "Sent ",
+        " فایل کامل شد." to " files successfully.",
+        "دریافت " to "Received ",
+        "اتصال برقرار شد؛ انتقال خودکار شروع می‌شود..." to "Connected; transfer starts automatically...",
+        "در حال اتصال به گیرنده..." to "Connecting to receiver...",
+        "اتصال برقرار نشد" to "Connection failed",
+        "انتقال فایل‌ها" to "Transferring files",
+        "ارسال فایل‌ها" to "Sending files",
+        "دریافت فایل‌ها" to "Receiving files",
+        "در حال آماده‌سازی…" to "Preparing…",
+        "نام گوشی: $deviceName" to "Phone: $deviceName",
+        "کد اتصال: $pin" to "Connection code: $pin",
+        "آماده دریافت فایل و برنامه" to "Ready to receive files and apps",
+        "این QR برای اتصال گوشی فرستنده است؛ پس از اتصال، دریافت فایل‌ها آغاز می‌شود." to "This QR connects the sender phone. File reception starts after connection.",
+        "${(value * 100).toInt()}٪" to "${(value * 100).toInt()}%",
+        "حجم انتقال‌یافته" to "Transferred size",
+        "${formatSize(transferredBytes)}  از  ${formatSize(totalBytes)}" to "${formatSize(transferredBytes)} of ${formatSize(totalBytes)}",
+        "${names.size} مورد با موفقیت دریافت شد؛ تصاویر در گالری، ویدئوها در پوشه ویدئوها و سایر فایل‌ها در Downloads قرار می‌گیرند." to "${names.size} items received. Images go to Gallery, videos to Videos, and other files to Downloads.",
+        "و ${names.size - 6} فایل دیگر..." to "and ${names.size - 6} more files...",
+        "نصب برنامه  •  ${apk}" to "Install app • ${apk}",
+        "برای نصب، تأیید نهایی اندروید لازم است و ممکن است لازم باشد اجازه نصب برنامه برای ShareBox را فعال کنی." to "Android requires final confirmation to install. You may need to allow ShareBox to install apps.",
+        "تصاویر در گالری، ویدئوها در پوشه ویدئوها و سایر فایل‌ها در Downloads ذخیره شده‌اند." to "Images are saved in Gallery, videos in Videos, and other files in Downloads.",
+        "مشاهده فایل‌های دریافتی" to "View received files",
+        "فایل‌ها را انتخاب کن و QR گوشی دریافت‌کننده را اسکن کن." to "Choose files and scan the receiver phone's QR code.",
+        "صف ارسال: ${files.size} فایل" to "Send queue: ${files.size} files",
+        "حجم فایل‌های قابل‌اندازه‌گیری: ${formatSize(knownTotal)}" to "Measurable file size: ${formatSize(knownTotal)}",
+        "${files.size - 5} فایل دیگر در صف هستند." to "${files.size - 5} more files in queue.",
+        "اتصال به گیرنده" to "Connect to receiver",
+        "لغو انتقال فعال" to "Cancel active transfer",
+        "مرکز امکانات ShareBox" to "ShareBox features",
+        "انتقال‌های نیمه‌تمام" to "Incomplete transfers",
+        "فایل‌های کامل" to "Completed files"
+    ),
+    "ar" to mapOf(
+        "انتقال سریع فایل بین گوشی‌ها" to "نقل الملفات بسرعة بين الهواتف", "خانه" to "الرئيسية", "تنظیمات" to "الإعدادات",
+        "انتقال سریع، امن و آسان فایل‌ها" to "نقل الملفات بسرعة وأمان وسهولة", "در حال آماده‌سازی…" to "جارٍ التحضير…",
+        "ShareBox آماده انتقال" to "ShareBox جاهز للنقل", "فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن." to "انقل الملفات والتطبيقات بسرعة وأمان بين هاتفين.",
+        "حالت دریافت فعال است" to "وضع الاستقبال نشط", "اتصال محلی آماده" to "الاتصال المحلي جاهز", "دریافت فایل" to "استقبال الملفات",
+        "کد QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن تا اتصال امن برقرار شود." to "امسح رمز QR الظاهر على هاتف الاستقبال لإنشاء اتصال آمن.",
+        "اسکن QR گیرنده" to "مسح رمز QR للمستقبِل", "منتظر اتصال گوشی فرستنده" to "بانتظار اتصال هاتف الإرسال", "آماده دریافت" to "جاهز للاستقبال",
+        "گوشی فرستنده این QR را اسکن کند" to "على هاتف الإرسال مسح هذا الرمز", "کد اتصال:" to "رمز الاتصال:", "آماده دریافت فایل و برنامه" to "جاهز لاستقبال الملفات والتطبيقات",
+        "لغو" to "إلغاء", "پیشرفت انتقال" to "تقدم النقل", "در حال اتصال" to "جارٍ الاتصال", "لغو اتصال" to "إلغاء الاتصال",
+        "اتصال امن برقرار شد" to "تم إنشاء اتصال آمن", "حجم انتقال‌یافته" to "الحجم المنقول", "انتقال کامل شد" to "اكتمل النقل",
+        "دریافت کامل شد" to "اكتمل الاستقبال", "بازگشت به خانه" to "العودة للرئيسية", "مشاهده فایل‌های دریافتی" to "عرض الملفات المستلمة",
+        "ارسال فایل" to "إرسال الملفات", "انتخاب فایل از گوشی" to "اختيار ملفات من الهاتف", "پاک‌کردن صف" to "مسح قائمة الانتظار",
+        "هنوز فایلی انتخاب نشده است." to "لم يتم اختيار ملفات بعد.", "اتصال به گیرنده" to "الاتصال بالمستقبِل", "شروع ارسال" to "بدء الإرسال",
+        "در حال ارسال..." to "جارٍ الإرسال...", "لغو انتقال فعال" to "إلغاء النقل الحالي", "توقف دریافت" to "إيقاف الاستقبال",
+        "فعال‌کردن دریافت و ساخت QR" to "تفعيل الاستقبال وإنشاء QR", "اتصال دستگاه‌ها" to "اتصال الأجهزة",
+        "یافتن گوشی دیگر" to "العثور على هاتف قريب", "گوشی‌های پیدا‌شده" to "الهواتف التي تم العثور عليها", "جست‌وجوی دوباره" to "البحث مجددًا",
+        "انتخاب موارد ارسالی" to "اختيار العناصر للإرسال", "برنامه‌ها" to "التطبيقات", "فایل‌ها" to "الملفات", "به‌روزرسانی" to "تحديث",
+        "انتخاب فایل‌ها" to "اختيار الملفات", "ورود به بخش انتقال" to "الانتقال إلى صفحة النقل", "تنظیمات ShareBox" to "إعدادات ShareBox",
+        "اتصال و شبکه" to "الاتصال والشبكة", "راهنمای اتصال" to "دليل الاتصال", "زبان برنامه" to "لغة التطبيق",
+        "تغییر زبان" to "تغيير اللغة", "درباره برنامه" to "حول التطبيق", "انتخاب زبان" to "اختيار اللغة",
+        "جست‌وجوی زبان" to "البحث عن لغة", "زبانی پیدا نشد." to "لم يتم العثور على لغة.", "برنامه‌های نصب‌شده" to "التطبيقات المثبتة",
+        "آماده‌سازی APK" to "تجهيز APK", "تاریخچه انتقال" to "سجل النقل", "پاک‌کردن" to "مسح",
+        "هنوز انتقالی ثبت نشده است." to "لا توجد عمليات نقل مسجلة بعد.", "مرکز امکانات ShareBox" to "ميزات ShareBox",
+        "مدیریت فایل‌های دریافتی" to "إدارة الملفات المستلمة", "فایل‌های کامل" to "الملفات المكتملة", "انتقال‌های نیمه‌تمام" to "عمليات النقل غير المكتملة",
+        "هنوز فایلی دریافت نشده است." to "لم يتم استلام أي ملفات بعد.", "بازگشت" to "رجوع", "فارسی" to "الفارسية", "انگلیسی" to "الإنجليزية", "عربی" to "العربية",
+        "گوشی دریافت‌کننده شناسایی شد" to "تم العثور على هاتف الاستقبال",
+        "برای اتصال، QR صفحه دریافت را اسکن کن." to "امسح رمز QR في صفحة الاستقبال للاتصال.",
+        "اتصال امن محلی آماده است" to "الاتصال المحلي الآمن جاهز",
+        "اسکن QR گوشی دریافت‌کننده" to "امسح رمز QR لهاتف الاستقبال",
+        "در حال دریافت فایل‌ها..." to "جارٍ استقبال الملفات...",
+        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند." to "اترك هذه الصفحة مفتوحة واعرض رمز QR للمرسل. يبدأ استقبال الملفات تلقائيًا عند تفعيل الاستقبال.",
+        "اسکن این کد با گوشی فرستنده" to "امسح هذا الرمز بهاتف الإرسال",
+        "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "يمكنك استخدام شبكة Wi-Fi مشتركة أو نقطة اتصال أو اتصال Wi-Fi Direct مباشر.",
+        "شبکه محلی آماده است" to "الشبكة المحلية جاهزة",
+        "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "عند تفعيل الاستقبال يتم إنشاء رمز QR للاتصال تلقائيًا.",
+        "اتصال دستگاه‌ها" to "اتصال الأجهزة",
+        "برای انتقال مستقیم، یکی از دو روش زیر را انتخاب کن. به اینترنت یا مودم مشترک نیاز نیست." to "اختر إحدى الطريقتين أدناه للنقل المباشر. لا يلزم الإنترنت أو جهاز توجيه مشترك.",
+        "اسکن QR" to "مسح QR",
+        "QR گوشی دریافت‌کننده را با این گوشی اسکن کن." to "امسح رمز QR لهاتف الاستقبال بهذا الهاتف.",
+        "اسکن کد QR" to "مسح رمز QR",
+        "یا اگر نمی‌خواهی QR اسکن کنی:" to "أو إذا كنت لا تريد مسح رمز QR:",
+        "ورود به بخش گوشی‌های نزدیک" to "فتح الأجهزة القريبة",
+        "هر دو گوشی باید Wi‑Fi و قابلیت Wi‑Fi Direct را روشن داشته باشند." to "يجب تفعيل Wi-Fi وWi-Fi Direct على كلا الهاتفين.",
+        "منتظر پیدا شدن گوشی دریافت‌کننده هستیم" to "بانتظار العثور على هاتف الاستقبال",
+        "برای اتصال، گوشی دریافت‌کننده را انتخاب کن:" to "اختر هاتف الاستقبال للاتصال:",
+        "گوشی ناشناس" to "هاتف غير معروف",
+        "دستگاه نزدیک ShareBox" to "جهاز ShareBox قريب",
+        "انتخاب" to "اختيار",
+        "گوشی انتخاب‌شده: $selectedName" to "الهاتف المحدد: $selectedName",
+        "برنامه‌ها و فایل‌ها را انتخاب کن؛ سپس تأیید را بزن." to "اختر التطبيقات والملفات، ثم أكد الاختيار.",
+        "انتخاب‌شده: ${selectedApps.size}" to "المحدد: ${selectedApps.size}",
+        "$fileCount فایل انتخاب شده" to "تم اختيار $fileCount ملفات",
+        "می‌توانی چند فایل را از حافظه گوشی انتخاب کنی." to "يمكنك اختيار عدة ملفات من مساحة تخزين الهاتف.",
+        "برای انتقال محلی، هر دو گوشی باید در یک شبکه باشند یا از Wi-Fi Direct استفاده کنند." to "للنقل المحلي، يجب أن يكون الهاتفان على الشبكة نفسها أو استخدام Wi-Fi Direct.",
+        "اشتراک‌گذاری هوشمند" to "مشاركة ذكية",
+        "بدون نیاز به اینترنت؛ با اتصال محلی و ابزارهای ShareBox" to "لا حاجة إلى الإنترنت؛ باستخدام الاتصال المحلي وأدوات ShareBox",
+        "اتصال و انتقال" to "الاتصال والنقل",
+        "مدیریت و ابزارها" to "الإدارة والأدوات",
+        "ابزارهای انتقال، اتصال و مدیریت فایل در یک نگاه" to "أدوات النقل والاتصال وإدارة الملفات في مكان واحد",
+        "فایل‌های کامل و انتقال‌های قابل‌بازیابی" to "الملفات المكتملة وعمليات النقل القابلة للاستعادة",
+        "دریافت‌شده ${formatSize(item.received)} از ${formatSize(item.total)}" to "تم استلام ${formatSize(item.received)} من ${formatSize(item.total)}",
+        "فضای تبلیغات ShareBox" to "مساحة إعلانات ShareBox",
+        "جایگاه آماده اتصال به شبکه تبلیغاتی" to "مساحة جاهزة للاتصال بشبكة إعلانية",
+        "QR پس از آماده‌شدن اتصال نمایش داده می‌شود" to "سيظهر رمز QR عند جاهزية الاتصال",
+        "برای ارسال، فایل APK برنامه ساخته می‌شود." to "سيتم تجهيز ملف APK للإرسال.",
+        "برنامه‌ای پیدا نشد. دکمه به‌روزرسانی را بزن." to "لم يتم العثور على تطبيقات. اضغط تحديث.",
+        "در حال جست‌وجوی گوشی‌ها…" to "جارٍ البحث عن الهواتف…",
+        "آماده اتصال" to "جاهز للاتصال",
+        "دریافت خاموش است" to "الاستقبال متوقف",
+        "در حال ارسال فایل‌ها..." to "جارٍ إرسال الملفات...",
+        "ارسال " to "تم إرسال ",
+        " فایل کامل شد." to " ملفات بنجاح.",
+        "دریافت " to "تم استلام ",
+        "اتصال برقرار نشد" to "فشل الاتصال",
+        "انتقال فایل‌ها" to "نقل الملفات",
+        "ارسال فایل‌ها" to "إرسال الملفات",
+        "دریافت فایل‌ها" to "استقبال الملفات",
+        "در حال آماده‌سازی…" to "جارٍ التحضير…",
+        "نام گوشی: $deviceName" to "الهاتف: $deviceName",
+        "کد اتصال: $pin" to "رمز الاتصال: $pin",
+        "آماده دریافت فایل و برنامه" to "جاهز لاستقبال الملفات والتطبيقات",
+        "این QR برای اتصال گوشی فرستنده است؛ پس از اتصال، دریافت فایل‌ها آغاز می‌شود." to "يربط رمز QR هذا هاتف الإرسال. يبدأ استقبال الملفات بعد الاتصال.",
+        "${(value * 100).toInt()}٪" to "${(value * 100).toInt()}%",
+        "حجم انتقال‌یافته" to "الحجم المنقول",
+        "${formatSize(transferredBytes)}  از  ${formatSize(totalBytes)}" to "${formatSize(transferredBytes)} من ${formatSize(totalBytes)}",
+        "${names.size} مورد با موفقیت دریافت شد؛ تصاویر در گالری، ویدئوها در پوشه ویدئوها و سایر فایل‌ها در Downloads قرار می‌گیرند." to "تم استلام ${names.size} عناصر. تُحفظ الصور في المعرض والفيديوهات في مجلد الفيديوهات والملفات الأخرى في التنزيلات.",
+        "و ${names.size - 6} فایل دیگر..." to "و ${names.size - 6} ملفات أخرى...",
+        "نصب برنامه  •  ${apk}" to "تثبيت التطبيق • ${apk}",
+        "برای نصب، تأیید نهایی اندروید لازم است و ممکن است لازم باشد اجازه نصب برنامه برای ShareBox را فعال کنی." to "يتطلب التثبيت تأكيدًا نهائيًا من Android. قد تحتاج إلى السماح لـ ShareBox بتثبيت التطبيقات.",
+        "تصاویر در گالری، ویدئوها در پوشه ویدئوها و سایر فایل‌ها در Downloads ذخیره شده‌اند." to "تم حفظ الصور في المعرض والفيديوهات في مجلد الفيديوهات والملفات الأخرى في التنزيلات.",
+        "مشاهده فایل‌های دریافتی" to "عرض الملفات المستلمة",
+        "فایل‌ها را انتخاب کن و QR گوشی دریافت‌کننده را اسکن کن." to "اختر الملفات وامسح رمز QR لهاتف الاستقبال.",
+        "صف ارسال: ${files.size} فایل" to "قائمة الإرسال: ${files.size} ملفات",
+        "حجم فایل‌های قابل‌اندازه‌گیری: ${formatSize(knownTotal)}" to "حجم الملفات القابل للقياس: ${formatSize(knownTotal)}",
+        "${files.size - 5} فایل دیگر در صف هستند." to "${files.size - 5} ملفات أخرى في قائمة الانتظار.",
+        "اتصال به گیرنده" to "الاتصال بالمستقبِل",
+        "مرکز امکانات ShareBox" to "ميزات ShareBox",
+        "انتقال‌های نیمه‌تمام" to "عمليات النقل غير المكتملة",
+        "فایل‌های کامل" to "الملفات المكتملة"
+    )
+)
+
+private fun localizeShareBoxText(source: String, language: String): String {
+    if (language == "fa") return source
+    val table = shareBoxTranslations[language] ?: return source
+    table[source]?.let { return it }
+    var result = source
+    // Translate common embedded status fragments while preserving filenames, device names and numbers.
+    val fragments = table.entries.sortedByDescending { it.key.length }
+    for ((fa, translated) in fragments) if (result.contains(fa)) result = result.replace(fa, translated)
+    return result
+}
+
+@Composable
+private fun Text(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    fontWeight: FontWeight? = null,
+    fontFamily: androidx.compose.ui.text.font.FontFamily? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    maxLines: Int = Int.MAX_VALUE
+) {
+    MaterialText(
+        text = localizeShareBoxText(text, LocalShareBoxLanguage.current), modifier = modifier,
+        color = color, fontSize = fontSize, fontWeight = fontWeight, fontFamily = fontFamily,
+        letterSpacing = letterSpacing, textAlign = textAlign, lineHeight = lineHeight, maxLines = maxLines
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { delay(2400); showSplash = false }
     var tab by remember { mutableIntStateOf(0) }
+    val languagePrefs = remember { context.getSharedPreferences("sharebox_settings", Context.MODE_PRIVATE) }
+    var appLanguage by remember { mutableStateOf(languagePrefs.getString("app_language", "fa")?.takeIf { it in setOf("fa", "en", "ar") } ?: "fa") }
+    var languageSearch by remember { mutableStateOf("") }
     var files by remember { mutableStateOf(listOf<PickedFile>()) }
     var ip by remember { mutableStateOf(TransferRuntime.receiverIp.ifBlank { localIp(context).orEmpty() }) }
     var pin by remember { mutableStateOf("") }
@@ -741,6 +992,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         status = "فایل‌ها آماده‌اند؛ روش اتصال را انتخاب کن."
     }
 
+    CompositionLocalProvider(LocalShareBoxLanguage provides appLanguage) {
+    CompositionLocalProvider(LocalLayoutDirection provides if (appLanguage == "en") LayoutDirection.Ltr else LayoutDirection.Rtl) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Purple, secondary = Blue, background = Bg, surface = Panel, onSurface = Color.White)) {
         Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -778,7 +1031,21 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onSend = { tab = 9; if (apps.isEmpty()) loadApps() },
                     onReceive = { startReceiverHost() })
                 8 -> SettingsPage(Modifier.padding(padding), status,
+                    languageLabel = when (appLanguage) { "en" -> "English"; "ar" -> "العربية"; else -> "فارسی" },
+                    onLanguage = { languageSearch = ""; tab = 10 },
                     onHelp = { status = "برای انتقال، گوشی دریافت‌کننده باید آماده باشد و فرستنده QR را اسکن کند." })
+                10 -> LanguagePage(
+                    modifier = Modifier.padding(padding),
+                    selectedLanguage = appLanguage,
+                    search = languageSearch,
+                    onSearch = { languageSearch = it },
+                    onSelect = { code ->
+                        appLanguage = code
+                        languagePrefs.edit().putString("app_language", code).apply()
+                        tab = 8
+                    },
+                    onBack = { tab = 8 }
+                )
                 9 -> SendSelectionPage(Modifier.padding(padding), apps, appsLoading, selectedApps.toList(), files.size,
                     onRefresh = { loadApps() },
                     onToggleApp = { app -> if (selectedApps.any { it.packageName == app.packageName }) selectedApps.removeAll { it.packageName == app.packageName } else selectedApps.add(app) },
@@ -930,6 +1197,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             ShareBoxSplashScreen()
         }
         }
+    }
+    }
     }
 }
 
@@ -1460,7 +1729,7 @@ private fun SendSelectionPage(
 }
 
 @Composable
-private fun SettingsPage(modifier: Modifier, status: String, onHelp: () -> Unit) {
+private fun SettingsPage(modifier: Modifier, status: String, languageLabel: String, onLanguage: () -> Unit, onHelp: () -> Unit) {
     Column(modifier.fillMaxSize().padding(20.dp)) {
         Text("تنظیمات ShareBox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
@@ -1474,12 +1743,97 @@ private fun SettingsPage(modifier: Modifier, status: String, onHelp: () -> Unit)
         Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("زبان برنامه", color = Color.White, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth().clickable(onClick = onLanguage).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("تغییر زبان", color = Color.White, modifier = Modifier.weight(1f))
+                    Text(languageLabel, color = Blue)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("درباره برنامه", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("ShareBox • نسخه 2.7 UI Update", color = Muted, fontSize = 12.sp)
+                Text("ShareBox", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    "JAVADI",
+                    color = Color.White,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = 7.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+                )
+                Spacer(Modifier.height(5.dp))
+                Box(Modifier.width(142.dp).height(1.dp).background(Color.White.copy(alpha = 0.9f)))
             }
         }
         Spacer(Modifier.height(12.dp))
         Text(status, color = Muted, fontSize = 11.sp)
+    }
+}
+
+
+@Composable
+private fun LanguagePage(
+    modifier: Modifier,
+    selectedLanguage: String,
+    search: String,
+    onSearch: (String) -> Unit,
+    onSelect: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val languages = listOf(
+        Triple("fa", "فارسی", "Persian"),
+        Triple("en", "English", "انگلیسی"),
+        Triple("ar", "العربية", "عربی")
+    ).filter { (_, native, other) ->
+        search.isBlank() || native.contains(search, ignoreCase = true) || other.contains(search, ignoreCase = true)
+    }
+    Column(modifier.fillMaxSize().padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "بازگشت", tint = Color.White) }
+            Text("انتخاب زبان", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = search,
+            onValueChange = onSearch,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text("جست‌وجوی زبان") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                focusedBorderColor = Purple, unfocusedBorderColor = Muted,
+                focusedLeadingIconColor = Blue, unfocusedLeadingIconColor = Muted,
+                focusedPlaceholderColor = Muted, unfocusedPlaceholderColor = Muted,
+                cursorColor = Purple
+            )
+        )
+        Spacer(Modifier.height(14.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(languages, key = { it.first }) { language ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onSelect(language.first) },
+                    colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(language.second, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            Text(language.third, color = Muted, fontSize = 12.sp)
+                        }
+                        if (selectedLanguage == language.first) Icon(Icons.Default.CheckCircle, null, tint = Blue)
+                    }
+                }
+            }
+        }
+        if (languages.isEmpty()) Text("زبانی پیدا نشد.", color = Muted, modifier = Modifier.padding(12.dp))
     }
 }
 
