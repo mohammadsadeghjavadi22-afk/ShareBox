@@ -406,6 +406,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     if (socket == null) {
                         val attempt = Socket()
                         try {
+                            bindToWifiDirectNetwork(context, attempt, host)
                             attempt.connect(java.net.InetSocketAddress(host, INVITE_PORT), 2500)
                             socket = attempt
                         } catch (e: Exception) {
@@ -1787,6 +1788,35 @@ private fun installedLauncherApps(context: Context): List<InstalledApp> {
 }
 
 private fun newPin(): String = (100000 + SecureRandom().nextInt(900000)).toString()
+
+/**
+ * Android may keep cellular or the ordinary Wi-Fi network as the process default even
+ * after a Wi-Fi Direct group has formed. Bind each outgoing P2P socket to the network
+ * whose interface is p2p-* so invitations and file bytes use the direct link.
+ * If no P2P network is published (for example, ordinary LAN mode), keep the default
+ * routing behavior unchanged.
+ */
+private fun bindToWifiDirectNetwork(context: Context, socket: Socket, host: String) {
+    try {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val hostPrefix = host.split('.').take(3).joinToString(".")
+        val candidates = manager.allNetworks.mapNotNull { network ->
+            val properties = manager.getLinkProperties(network) ?: return@mapNotNull null
+            val iface = properties.interfaceName.orEmpty()
+            if (!iface.contains("p2p", ignoreCase = true)) return@mapNotNull null
+            network to properties
+        }
+        val selected = candidates.firstOrNull { (_, properties) ->
+            hostPrefix.isNotBlank() && properties.linkAddresses.any { address ->
+                address.address is Inet4Address && address.address.hostAddress.startsWith("$hostPrefix.")
+            }
+        } ?: candidates.firstOrNull()
+        selected?.first?.bindSocket(socket)
+    } catch (_: Exception) {
+        // Let the normal connect attempt report the useful network error and retry.
+    }
+}
+
 private fun localIp(context: Context): String? {
     // First use Android's active Wi-Fi network information.
     try {
@@ -1847,6 +1877,7 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
                 val attempt = Socket()
                 activeSocket.set(attempt)
                 try {
+                    bindToWifiDirectNetwork(context, attempt, host)
                     attempt.connect(java.net.InetSocketAddress(host, PORT), 2000)
                     socket = attempt
                 } catch (e: Exception) {
@@ -2263,6 +2294,7 @@ private suspend fun receiveBatchAsClient(
                 val attempt = Socket()
                 activeSocket.set(attempt)
                 try {
+                    bindToWifiDirectNetwork(context, attempt, host)
                     attempt.connect(java.net.InetSocketAddress(host, PORT), 2500)
                     connectedSocket = attempt
                 } catch (e: Exception) {

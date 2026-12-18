@@ -1,5 +1,5 @@
 {
-  "version": "2.20-direct-p2p-fix",
+  "version": "2.21-p2p-network-binding",
   "static_checks": {
     "qr_and_nearby_are_separate_entry_points": true,
     "receiver_is_only_device_that_creates_p2p_group": true,
@@ -8,9 +8,11 @@
     "invitation_connect_retries_transient_startup_race": true,
     "qr_pin_is_preserved_when_user_selects_peer_manually": true,
     "receiver_can_accept_or_reject_before_transfer": true,
+    "outgoing_invitation_socket_attempts_p2p_network_binding": true,
+    "outgoing_transfer_sockets_attempt_p2p_network_binding": true,
     "same_router_or_shared_wifi_not_required_by_wifi_direct": true
   },
-  "apk_build": "not_run: Android Gradle/SDK unavailable in this environment",
+  "apk_build": "not_run: Gradle/Android SDK unavailable in this environment",
   "two_device_test": "not_run: physical Android devices unavailable",
-  "notes": "Wi-Fi must be enabled on both phones and both devices must support Wi-Fi Direct. OEM-specific P2P behavior and the full invitation/transfer path require physical-device testing."
+  "notes": "The P2P socket binding is a source-level fix. Runtime behavior, OEM-specific Wi-Fi Direct routing, invitation approval, and complete file transfer still require build and physical-device validation."
 }
