@@ -31,6 +31,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1082,7 +1083,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             when (tab) {
                 0 -> HomePage(Modifier.padding(padding), receiverOn, status,
                     onSend = { tab = 9; if (apps.isEmpty()) loadApps() },
-                    onReceive = { startReceiverHost() })
+                    onReceive = { startReceiverHost() },
+                    onFiles = { tab = 5 })
                 8 -> SettingsPage(Modifier.padding(padding), status,
                     languageLabel = when (appLanguage) { "en" -> "English"; "ar" -> "العربية"; else -> "فارسی" },
                     onLanguage = { languageSearch = ""; tab = 16 },
@@ -1309,95 +1311,93 @@ private fun ShareBoxSplashScreen() {
 }
 
 @Composable
-private fun HomePage(modifier: Modifier, receiverOn: Boolean, status: String, onSend: () -> Unit, onReceive: () -> Unit) {
-    Column(modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.background(Brush.linearGradient(listOf(Color(0xFF292044), Color(0xFF151B32)))).padding(24.dp)) {
-                Text("ShareBox آماده انتقال", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(10.dp))
-                Text("فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن.", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(18.dp))
+private fun HomePage(
+    modifier: Modifier,
+    receiverOn: Boolean,
+    status: String,
+    onSend: () -> Unit,
+    onReceive: () -> Unit,
+    onFiles: () -> Unit
+) {
+    Column(
+        modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            modifier = Modifier.fillMaxWidth().border(1.dp, Blue.copy(alpha = 0.32f), RoundedCornerShape(24.dp))
+        ) {
+            Column(
+                Modifier.background(Brush.linearGradient(listOf(Color(0xFF101A2B), Color(0xFF11111D), Color(0xFF171426))))
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+            ) {
+                Text("ShareBox", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+                Text("انتقال سریع، امن و آسان", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Wifi, null, tint = Blue)
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (receiverOn) Color(0xFF31D69A) else Blue))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (receiverOn) "حالت دریافت فعال است" else "اتصال محلی آماده", color = Color.White, fontSize = 12.sp)
+                    Text(if (receiverOn) "حالت دریافت فعال است" else "آماده انتقال فایل", color = Color.White, fontSize = 11.sp)
                 }
             }
         }
-        Spacer(Modifier.height(34.dp))
+        Spacer(Modifier.height(22.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HomeActionCircle(
-                title = "ارسال",
-                subtitle = "فرستادن فایل",
-                icon = Icons.Default.Send,
-                colors = listOf(Color(0xFF168BFF), Color(0xFF5146D8)),
-                modifier = Modifier.weight(1f),
-                onClick = onSend
-            )
-            HomeActionCircle(
-                title = "دریافت",
-                subtitle = "گرفتن فایل",
-                icon = Icons.Default.Download,
-                colors = listOf(Color(0xFF00BFA6), Color(0xFF087FCE)),
-                modifier = Modifier.weight(1f),
-                onClick = onReceive
-            )
+            HomeActionCard("ارسال", "فرستادن فایل", Icons.Default.Send, Modifier.weight(1f), onSend)
+            HomeActionCard("دریافت", "گرفتن فایل", Icons.Default.Download, Modifier.weight(1f), onReceive)
+            HomeActionCard("فایل‌ها", "فایل‌های من", Icons.Default.Folder, Modifier.weight(1f), onFiles)
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(22.dp))
         StatusCard(status)
     }
 }
 
 @Composable
-private fun HomeActionCircle(
+private fun HomeActionCard(
     title: String,
     subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    colors: List<Color>,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Card(
         onClick = onClick,
-        modifier = modifier.aspectRatio(1f),
-        shape = CircleShape,
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 9.dp)
+        modifier = modifier.height(154.dp).border(1.dp, Blue.copy(alpha = 0.48f), RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1421)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 7.dp)
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(Brush.linearGradient(colors)),
+            Modifier.fillMaxSize().background(
+                Brush.linearGradient(listOf(Color(0xFF111D30), Color(0xFF0B101B), Color(0xFF111827)))
+            ),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(12.dp)
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 12.dp)
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(66.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.17f)),
+                    Modifier.size(66.dp).border(2.dp, Blue, CircleShape)
+                        .background(Color(0xFF081321), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(34.dp))
+                    Icon(icon, contentDescription = title, tint = Color(0xFF55B5FF), modifier = Modifier.size(32.dp))
                 }
                 Spacer(Modifier.height(12.dp))
-                Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Spacer(Modifier.height(3.dp))
-                Text(subtitle, color = Color.White.copy(alpha = 0.86f), fontSize = 10.sp, textAlign = TextAlign.Center)
+                Text(subtitle, color = Muted, fontSize = 9.sp, textAlign = TextAlign.Center, maxLines = 1)
             }
         }
     }
 }
-
 
 @Composable
 private fun ReceiverScanPage(modifier: Modifier, status: String, onScan: () -> Unit) {
