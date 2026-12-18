@@ -1,21 +1,6 @@
-وضعیت ShareBox 2.40.0
+وضعیت ساخت ShareBox 2.40.1
 
-تغییرات سورس:
-- مسیر QR به Wi-Fi Direct اختصاص دارد و همچنان از کد قبلی QR و TCP استفاده می‌کند.
-- مسیر گوشی‌های نزدیک از Google Nearby Connections برای advertise/discovery/connect و Payload انتقال فایل استفاده می‌کند.
-- مجوزهای Bluetooth/Nearby، مدیریت وضعیت رادیوها، پیشرفت انتقال و ذخیره در Downloads/ShareBox اضافه شده‌اند.
-- شماره نسخه در تنظیمات نمایش داده می‌شود.
-- فایل‌های منبع آیکون تغییر نکرده‌اند.
-
-بررسی‌های انجام‌شده در این محیط:
-- ساختار ZIP ورودی سالم و سورس قابل استخراج بود.
-- XML مربوط به AndroidManifest قابل parse است.
-- بررسی ایستا برای dependency، permissionها، جدا بودن QR و Nearby و نسخه انجام شده است.
-- هیچ خطای نحوی Kotlin آشکار در بررسی parser مستقل مشاهده نشد؛ این بررسی جایگزین Gradle build نیست.
-
-موارد تأییدنشده:
-- Gradle و Android SDK در محیط حاضر نصب/قابل اجرا نیستند؛ assembleDebug اجرا نشده است.
-- APK تولید نشده است.
-- تست دو گوشی واقعی، OEMهای مختلف، فایل‌های حجیم، قطع/وصل و فضای ذخیره‌سازی انجام نشده است.
-
-این پروژه را تا زمان Build موفق و تست دو دستگاه، نسخهٔ آمادهٔ نصب/تأییدشده تلقی نکنید.
+- اصلاح سازگاری Kotlin: پلاگین‌های Kotlin Android و Compose به 2.4.0 ارتقا یافتند تا metadata نسخهٔ 2.4.0 کتابخانهٔ Google Play services Nearby 19.5.1 را پشتیبانی کنند.
+- اصلاح nullability: دسترسی به Payload.File و Uri در NearbyConnectionsController به‌صورت null-safe انجام می‌شود.
+- بررسی XML manifest و صحت ساختار ZIP در زمان بسته‌بندی انجام می‌شود.
+- Build واقعی Gradle، تولید APK و آزمایش روی دستگاه انجام نشده است؛ محیط فعلی فاقد Gradle/Wrapper و Android SDK قابل استفاده است.

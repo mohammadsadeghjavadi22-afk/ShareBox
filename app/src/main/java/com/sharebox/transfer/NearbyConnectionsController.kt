@@ -129,10 +129,16 @@ internal class NearbyConnectionsController(
                     pendingOutgoing[id]?.complete(Unit)
                     outgoingProgress[id]?.let { meta -> meta.callback(if (meta.total <= 0L) 1f else ((meta.completedBefore + meta.fileSize).coerceAtMost(meta.total)).toFloat() / meta.total, (meta.completedBefore + meta.fileSize).coerceAtMost(meta.total), meta.total) }
                     incomingPayloads.remove(id)?.let { incomingPayload ->
-                        val uri = incomingPayload.asFile().asUri()
-                        incomingUris[id] = uri
-                        incomingCompleted.add(id)
-                        finishIncomingIfReady(id)
+                        // Google Play services may expose the file/URI as nullable.
+                        // Do not register a completed payload unless its URI is available.
+                        val uri = incomingPayload.asFile()?.asUri()
+                        if (uri == null) {
+                            reportStatus("فایل دریافتی آمادهٔ ذخیره‌سازی نیست؛ دوباره تلاش کن.")
+                        } else {
+                            incomingUris[id] = uri
+                            incomingCompleted.add(id)
+                            finishIncomingIfReady(id)
+                        }
                     }
                 }
                 PayloadTransferUpdate.Status.FAILURE -> {

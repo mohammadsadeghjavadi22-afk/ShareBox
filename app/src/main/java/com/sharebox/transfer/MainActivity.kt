@@ -1267,7 +1267,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onReceive = { startReceiverHost() },
                     onFiles = { tab = 5 })
                 8 -> SettingsPage(Modifier.padding(padding), status,
-                    versionName = "2.40.0",
+                    versionName = "2.40.1",
                     languageLabel = when (appLanguage) { "en" -> "English"; "ar" -> "العربية"; else -> "فارسی" },
                     onLanguage = { languageSearch = ""; tab = 16 },
                     profileName = deviceProfile,
