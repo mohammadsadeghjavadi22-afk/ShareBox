@@ -1669,7 +1669,7 @@ private fun SendPage(modifier: Modifier, files: List<PickedFile>, ip: String, pi
 }
 
 @Composable
-private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin: String, status: String, progress: Float, onToggle: () -> Unit) {
+private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin: String, status: String, progress: Float, onToggle: () -> Unit, deviceName: String = Build.MODEL, p2pAddress: String = "") {
     Column(modifier.fillMaxSize().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("دریافت فایل", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
         Text("برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند.", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
@@ -1682,7 +1682,7 @@ private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin
                 if (receiverOn) {
                     Spacer(Modifier.height(14.dp))
                     // The receiver QR is generated automatically as soon as the local server is ready.
-                    ConnectionQr(ip, pin, deviceProfile.ifBlank { Build.MODEL.ifBlank { "گوشی دریافت‌کننده" } }, receiverP2pAddress)
+                    ConnectionQr(ip, pin, deviceName.ifBlank { Build.MODEL.ifBlank { "گوشی دریافت‌کننده" } }, p2pAddress)
                     Spacer(Modifier.height(10.dp))
                     Text("اسکن این کد با گوشی فرستنده", color = Color(0xFF9BE7B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
