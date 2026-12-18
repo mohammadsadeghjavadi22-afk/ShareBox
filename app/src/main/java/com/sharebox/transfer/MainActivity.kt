@@ -179,6 +179,40 @@ private val LocalShareBoxLanguage = staticCompositionLocalOf { "fa" }
 private val shareBoxTranslations = mapOf(
     "en" to mapOf(
         "انتقال سریع فایل بین گوشی‌ها" to "Fast file transfer between phones", "خانه" to "Home", "تنظیمات" to "Settings",
+        "ارسال" to "Send", "دریافت" to "Receive", "فرستادن فایل" to "Send files", "گرفتن فایل" to "Receive files",
+        "ShareBox آماده انتقال" to "ShareBox is ready", "فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن." to "Move files and apps quickly and securely between two phones.",
+        "ارسال فایل" to "Send files", "دریافت فایل" to "Receive files", "اتصال دستگاه‌ها" to "Connect devices",
+        "انتخاب موارد ارسالی" to "Select items to send", "برنامه‌ها" to "Apps", "فایل‌ها" to "Files", "انتخاب فایل‌ها" to "Choose files",
+        "ورود به بخش انتقال" to "Continue to transfer", "انتخاب فایل از گوشی" to "Choose files from phone",
+        "صف ارسال: " to "Send queue: ", " فایل" to " files", " فایل انتخاب شده" to " files selected",
+        "حجم فایل‌های قابل‌اندازه‌گیری: " to "Measurable file size: ", "اتصال به گیرنده" to "Connect to receiver",
+        "اسکن QR گوشی دریافت‌کننده" to "Scan receiver QR", "فایل‌ها را انتخاب کن و QR گوشی دریافت‌کننده را اسکن کن." to "Choose files and scan the receiver's QR code.",
+        "هنوز فایلی انتخاب نشده است." to "No files selected yet.", "پاک‌کردن صف" to "Clear queue", "انتخاب فایل‌ها" to "Choose files",
+        "برنامه‌ها و فایل‌ها را انتخاب کن؛ سپس تأیید را بزن." to "Select apps and files, then confirm.",
+        "می‌توانی چند فایل را از حافظه گوشی انتخاب کنی." to "You can select multiple files from your phone.",
+        "تنظیمات ShareBox" to "ShareBox settings", "اتصال و شبکه" to "Connection and network", "راهنمای اتصال" to "Connection help",
+        "زبان برنامه" to "App language", "تغییر زبان" to "Change language", "انتخاب زبان" to "Choose language",
+        "جست‌وجوی زبان" to "Search languages", "زبانی پیدا نشد." to "No language found.",
+        "اتصال و انتقال" to "Connection and transfer", "یافتن گوشی دیگر" to "Find another phone",
+        "هر دو گوشی باید Wi‑Fi و قابلیت Wi‑Fi Direct را روشن داشته باشند." to "Wi-Fi and Wi-Fi Direct must be enabled on both phones.",
+        "منتظر پیدا شدن گوشی دریافت‌کننده هستیم" to "Searching for the receiving phone", "برای اتصال، گوشی دریافت‌کننده را انتخاب کن:" to "Select the receiving phone to connect:",
+        "انتخاب" to "Select", "جست‌وجوی دوباره" to "Search again", "اسکن کد QR" to "Scan QR code",
+        "اسکن QR" to "Scan QR", "QR گوشی دریافت‌کننده را با این گوشی اسکن کن." to "Scan the receiver's QR code with this phone.",
+        "یا اگر نمی‌خواهی QR اسکن کنی:" to "Or, if you prefer not to scan a QR code:",
+        "ورود به بخش گوشی‌های نزدیک" to "Open nearby phones", "در حال اتصال" to "Connecting", "لغو اتصال" to "Cancel connection",
+        "نام گوشی: " to "Device name: ", "گوشی فرستنده این QR را اسکن کند" to "The sender should scan this QR code",
+        "کد اتصال: " to "Connection code: ", "آماده دریافت فایل و برنامه" to "Ready to receive files and apps",
+        "این QR برای اتصال گوشی فرستنده است؛ پس از اتصال، دریافت فایل‌ها آغاز می‌شود." to "This QR connects the sending phone. File reception starts after connection.",
+        "اسکن این کد با گوشی فرستنده" to "Scan this code with the sending phone",
+        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند." to "Keep this page open and show the QR code to the sender. Incoming transfers start automatically when receiving is enabled.",
+        "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "Enabling reception automatically creates a connection QR code.",
+        "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
+        "شبکه محلی آماده است" to "Local network is ready", "دریافت خاموش است" to "Receiving is off", "آماده دریافت" to "Ready to receive",
+        "فعال‌کردن دریافت و ساخت QR" to "Enable receiving and create QR", "توقف دریافت" to "Stop receiving",
+        "پیشرفت انتقال" to "Transfer progress", "حجم انتقال‌یافته" to "Transferred", "انتقال کامل شد" to "Transfer complete",
+        "دریافت کامل شد" to "Reception complete", "بازگشت به خانه" to "Back to home", "مشاهده فایل‌های دریافتی" to "View received files",
+        "در حال ارسال فایل‌ها..." to "Sending files...", "در حال دریافت فایل‌ها..." to "Receiving files...",
+        "لغو انتقال فعال" to "Cancel active transfer", "برنامه‌های نصب‌شده" to "Installed apps", "به‌روزرسانی" to "Refresh",
         "انتقال سریع، امن و آسان فایل‌ها" to "Fast, secure and easy file transfer", "در حال آماده‌سازی…" to "Preparing…",
         "ShareBox آماده انتقال" to "ShareBox is ready", "فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن." to "Move files and apps quickly and securely between two phones.",
         "حالت دریافت فعال است" to "Receiving is active", "اتصال محلی آماده" to "Local connection ready", "دریافت فایل" to "Receive files",
@@ -270,6 +304,38 @@ private val shareBoxTranslations = mapOf(
         "فایل‌های کامل" to "Completed files"
     ),
     "ar" to mapOf(
+        "خانه" to "الرئيسية", "تنظیمات" to "الإعدادات", "ارسال" to "إرسال", "دریافت" to "استقبال",
+        "فرستادن فایل" to "إرسال الملفات", "گرفتن فایل" to "استقبال الملفات", "ارسال فایل" to "إرسال الملفات",
+        "دریافت فایل" to "استقبال الملفات", "اتصال دستگاه‌ها" to "اتصال الأجهزة", "انتخاب موارد ارسالی" to "اختيار العناصر للإرسال",
+        "برنامه‌ها" to "التطبيقات", "فایل‌ها" to "الملفات", "انتخاب فایل‌ها" to "اختيار الملفات",
+        "ورود به بخش انتقال" to "متابعة النقل", "انتخاب فایل از گوشی" to "اختيار ملفات من الهاتف",
+        "پاک‌کردن صف" to "مسح قائمة الإرسال", "هنوز فایلی انتخاب نشده است." to "لم يتم اختيار أي ملفات بعد.",
+        "اتصال به گیرنده" to "الاتصال بالمستقبِل", "اسکن QR گوشی دریافت‌کننده" to "مسح رمز QR لهاتف الاستقبال",
+        "فایل‌ها را انتخاب کن و QR گوشی دریافت‌کننده را اسکن کن." to "اختر الملفات وامسح رمز QR لهاتف الاستقبال.",
+        "برنامه‌ها و فایل‌ها را انتخاب کن؛ سپس تأیید را بزن." to "اختر التطبيقات والملفات، ثم أكد الاختيار.",
+        "می‌توانی چند فایل را از حافظه گوشی انتخاب کنی." to "يمكنك اختيار عدة ملفات من ذاكرة الهاتف.",
+        "تنظیمات ShareBox" to "إعدادات ShareBox", "اتصال و شبکه" to "الاتصال والشبكة", "راهنمای اتصال" to "دليل الاتصال",
+        "زبان برنامه" to "لغة التطبيق", "تغییر زبان" to "تغيير اللغة", "انتخاب زبان" to "اختيار اللغة",
+        "جست‌وجوی زبان" to "البحث عن لغة", "زبانی پیدا نشد." to "لم يتم العثور على لغة.",
+        "اتصال و انتقال" to "الاتصال والنقل", "یافتن گوشی دیگر" to "العثور على هاتف آخر",
+        "هر دو گوشی باید Wi‑Fi و قابلیت Wi‑Fi Direct را روشن داشته باشند." to "يجب تفعيل Wi-Fi وWi-Fi Direct على الهاتفين.",
+        "منتظر پیدا شدن گوشی دریافت‌کننده هستیم" to "بانتظار العثور على هاتف الاستقبال",
+        "برای اتصال، گوشی دریافت‌کننده را انتخاب کن:" to "اختر هاتف الاستقبال للاتصال:", "انتخاب" to "اختيار",
+        "جست‌وجوی دوباره" to "البحث مجددًا", "اسکن کد QR" to "مسح رمز QR", "اسکن QR" to "مسح QR",
+        "QR گوشی دریافت‌کننده را با این گوشی اسکن کن." to "امسح رمز QR لهاتف الاستقبال بهذا الهاتف.",
+        "یا اگر نمی‌خواهی QR اسکن کنی:" to "أو إذا كنت لا تريد مسح رمز QR:",
+        "ورود به بخش گوشی‌های نزدیک" to "فتح الهواتف القريبة", "در حال اتصال" to "جارٍ الاتصال", "لغو اتصال" to "إلغاء الاتصال",
+        "نام گوشی: " to "اسم الهاتف: ", "گوشی فرستنده این QR را اسکن کند" to "على هاتف الإرسال مسح رمز QR هذا",
+        "کد اتصال: " to "رمز الاتصال: ", "آماده دریافت فایل و برنامه" to "جاهز لاستقبال الملفات والتطبيقات",
+        "این QR برای اتصال گوشی فرستنده است؛ پس از اتصال، دریافت فایل‌ها آغاز می‌شود." to "يربط رمز QR هذا هاتف الإرسال. يبدأ استقبال الملفات بعد الاتصال.",
+        "اسکن این کد با گوشی فرستنده" to "امسح هذا الرمز بهاتف الإرسال",
+        "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "عند تفعيل الاستقبال يتم إنشاء رمز QR تلقائيًا.",
+        "شبکه محلی آماده است" to "الشبكة المحلية جاهزة", "دریافت خاموش است" to "الاستقبال متوقف", "آماده دریافت" to "جاهز للاستقبال",
+        "فعال‌کردن دریافت و ساخت QR" to "تفعيل الاستقبال وإنشاء QR", "توقف دریافت" to "إيقاف الاستقبال",
+        "پیشرفت انتقال" to "تقدم النقل", "حجم انتقال‌یافته" to "الحجم المنقول", "انتقال کامل شد" to "اكتمل النقل",
+        "دریافت کامل شد" to "اكتمل الاستقبال", "بازگشت به خانه" to "العودة للرئيسية", "مشاهده فایل‌های دریافتی" to "عرض الملفات المستلمة",
+        "در حال ارسال فایل‌ها..." to "جارٍ إرسال الملفات...", "در حال دریافت فایل‌ها..." to "جارٍ استقبال الملفات...",
+        "لغو انتقال فعال" to "إلغاء النقل الحالي", "برنامه‌های نصب‌شده" to "التطبيقات المثبتة", "به‌روزرسانی" to "تحديث",
         "انتقال سریع فایل بین گوشی‌ها" to "نقل الملفات بسرعة بين الهواتف", "خانه" to "الرئيسية", "تنظیمات" to "الإعدادات",
         "انتقال سریع، امن و آسان فایل‌ها" to "نقل الملفات بسرعة وأمان وسهولة", "در حال آماده‌سازی…" to "جارٍ التحضير…",
         "ShareBox آماده انتقال" to "ShareBox جاهز للنقل", "فایل‌ها و برنامه‌ها را سریع و امن بین دو گوشی جابه‌جا کن." to "انقل الملفات والتطبيقات بسرعة وأمان بين هاتفين.",
@@ -934,6 +1000,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         receiverConnected = false
         senderQrIp = ""
         tab = 10
+        // Receiver QR screen (tab 10); language selection uses tab 16.
         // Bind invitation + transfer sockets before advertising the receiver to peers.
         launchReceiverServer("")
         startTransferForeground(context, "ShareBox آماده دریافت است")
@@ -1004,9 +1071,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onReceive = { startReceiverHost() })
                 8 -> SettingsPage(Modifier.padding(padding), status,
                     languageLabel = when (appLanguage) { "en" -> "English"; "ar" -> "العربية"; else -> "فارسی" },
-                    onLanguage = { languageSearch = ""; tab = 10 },
+                    onLanguage = { languageSearch = ""; tab = 16 },
                     onHelp = { status = "برای انتقال، گوشی دریافت‌کننده باید آماده باشد و فرستنده QR را اسکن کند." })
-                10 -> LanguagePage(
+                16 -> LanguagePage(
                     modifier = Modifier.padding(padding),
                     selectedLanguage = appLanguage,
                     search = languageSearch,
@@ -1725,26 +1792,29 @@ private fun SettingsPage(modifier: Modifier, status: String, languageLabel: Stri
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("درباره برنامه", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("ShareBox", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(22.dp))
-                Text(
-                    "JAVADI",
-                    color = Color.White,
-                    fontSize = 25.sp,
+        Spacer(Modifier.weight(1f))
+        // Minimal creator signature: settings footer only; no About section or extra label.
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            MaterialText(
+                text = "J A V A D I",
+                color = Color(0xFFD8D1E8).copy(alpha = 0.78f),
+                style = TextStyle(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Light,
-                    letterSpacing = 7.sp,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+                    letterSpacing = 2.4.sp,
+                    textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(5.dp))
-                Box(Modifier.width(142.dp).height(1.dp).background(Color.White.copy(alpha = 0.9f)))
-            }
+            )
+            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier.width(54.dp).height(1.dp)
+                    .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF9B8BBF), Color.Transparent)))
+            )
         }
-        Spacer(Modifier.height(12.dp))
-        Text(status, color = Muted, fontSize = 11.sp)
     }
 }
 
