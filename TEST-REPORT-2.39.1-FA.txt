@@ -1,0 +1,7 @@
+گزارش بررسی نسخه 2.39.1
+
+1) خطای گزارش‌شده: Unresolved reference receiverP2pAddress در MainActivity.kt.
+2) علت: ReceivePage به state محلی ShareBoxApp دسترسی مستقیم داشت.
+3) اصلاح: receiverP2pAddress به پارامتر ReceivePage تبدیل شد. deviceProfile نیز به همین شکل پارامتری شد تا وابستگی خارج از scope باقی نماند.
+4) شماره نسخه به versionCode=40 و versionName=2.39.1-build-fix تغییر کرد.
+5) Build کامل Gradle، ساخت APK و تست دستگاهی انجام نشده است.
