@@ -1,17 +1,19 @@
 {
-  "version": "2.27",
+  "version": "2.31-receiver-files-profile",
   "source_checks": {
-    "qr_payload_port_validated": true,
-    "qr_session_ip_used_after_p2p_group_formed": true,
-    "qr_hidden_until_receiver_ip_available": true,
-    "peer_name_matching_handles_direct_prefix": true,
-    "ambiguous_peer_selection_avoids_random_choice": true,
-    "transfer_chunk_size_bytes": 4194304,
-    "max_file_size_bytes": 107374182400,
-    "transfer_streaming": true
+    "receiver_progress_reports_current_file_bytes": true,
+    "received_files_lists_downloads_images_and_videos": true,
+    "install_action_handles_apk_and_sharebox_apk_set_zip": true,
+    "gallery_open_action_for_images_and_videos": true,
+    "device_profile_presets": 30,
+    "device_profile_persisted": true,
+    "first_run_runtime_permission_prompt_added": true
   },
   "apk_build": "not_run_gradle_and_android_sdk_unavailable",
-  "two_device_qr_test": "not_run",
-  "two_device_nearby_discovery_test": "not_run",
+  "qr_two_device_test": "not_run",
+  "nearby_discovery_test": "not_run",
+  "translation_completeness_test": "not_run",
+  "permission_matrix_test": "not_run",
+  "apk_install_test": "not_run",
   "large_file_transfer_test": "not_run"
 }
