@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "2.39.1-build-fix"
+        versionCode = 41
+        versionName = "2.40.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -30,6 +30,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-nearby:19.5.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     debugImplementation("androidx.compose.ui:ui-tooling")

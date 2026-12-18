@@ -504,6 +504,97 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     val activeSendSocket = TransferRuntime.activeSendSocket
     val activeReceiveSocket = TransferRuntime.activeReceiveSocket
     var history by remember { mutableStateOf(loadHistory(context)) }
+    val nearbyPeers = remember { mutableStateListOf<NearbyPeer>() }
+    var nearbyEndpointId by remember { mutableStateOf("") }
+    var nearbySentEndpoint by remember { mutableStateOf("") }
+    val nearbyController = remember(context) {
+        NearbyConnectionsController(
+            context = context,
+            onPeerFound = { peer ->
+                nearbyPeers.removeAll { it.endpointId == peer.endpointId }
+                nearbyPeers.add(peer)
+            },
+            onPeerLost = { endpointId -> nearbyPeers.removeAll { it.endpointId == endpointId } },
+            onStatus = { message ->
+                status = message
+                if (message.startsWith("ارسال ") && message.contains("Nearby کامل شد")) {
+                    sending = false
+                    senderConnected = true
+                    progress = 1f
+                    nearbySentEndpoint = ""
+                    stopTransferForeground(context)
+                    history = (files.map { "ارسال: ${it.name}" } + history).take(100)
+                    saveHistory(context, history)
+                } else if (message.startsWith("ارسال Nearby ناموفق") || message.startsWith("زمان انتقال Nearby")) {
+                    sending = false
+                    nearbySentEndpoint = ""
+                    stopTransferForeground(context)
+                }
+            },
+            onConnected = { endpointId, remoteName ->
+                nearbyEndpointId = endpointId
+                if (receiverHostMode) {
+                    receiverConnected = true
+                    completedReceivedNames = emptyList()
+                    senderWaiting = false
+                    sending = true
+                    progress = 0f
+                    startTransferForeground(context, "در حال دریافت فایل با Nearby")
+                    status = "${remoteName.ifBlank { "گوشی فرستنده" }} با Nearby متصل شد؛ آماده دریافت فایل هستیم."
+                    tab = 11
+                } else {
+                    senderConnected = true
+                    val chosen = files.toList()
+                    if (chosen.isEmpty()) {
+                        status = "اتصال برقرار شد؛ ابتدا فایل‌ها را انتخاب کن."
+                    } else {
+                        sending = false
+                        progress = 0f
+                        transferredBytes = 0L
+                        transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
+                        tab = 14
+                        status = "اتصال Nearby برقرار شد؛ آماده شروع ارسال فایل‌ها."
+                    }
+                }
+            },
+            onDisconnected = { endpointId ->
+                if (nearbyEndpointId == endpointId) nearbyEndpointId = ""
+                nearbySentEndpoint = ""
+                if (sending) sending = false
+                receiverConnected = false
+                stopTransferForeground(context)
+                status = "اتصال Nearby قطع شد."
+            },
+            onIncomingFile = { name, size, _ ->
+                completedReceivedNames = completedReceivedNames + name
+                history = (listOf("دریافت: $name") + history).take(100)
+                saveHistory(context, history)
+                transferredBytes = size
+                transferTotalBytes = size
+                progress = 1f
+                status = "دریافت $name کامل شد."
+            },
+            onIncomingProgress = { name, current, total ->
+                transferredBytes = current
+                transferTotalBytes = total
+                progress = if (total > 0L) current.toFloat() / total else 0f
+                status = "دریافت $name: ${current / (1024 * 1024)} از ${total / (1024 * 1024)} مگابایت"
+            },
+            onIncomingBatchComplete = {
+                sending = false
+                progress = 1f
+                status = "دریافت ${completedReceivedNames.size} فایل با Nearby کامل شد."
+                stopTransferForeground(context)
+                tab = 12
+            },
+            onIncomingBatchStarted = {
+                completedReceivedNames = emptyList()
+                progress = 0f
+                transferredBytes = 0L
+                transferTotalBytes = 0L
+            }
+        )
+    }
     var apps by remember { mutableStateOf(emptyList<InstalledApp>()) }
     var appsLoading by remember { mutableStateOf(false) }
     val selectedApps = remember { mutableStateListOf<InstalledApp>() }
@@ -514,17 +605,49 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         if (denied.isNotEmpty()) status = "بعضی مجوزها داده نشدند؛ ممکن است اسکن QR یا کشف گوشی‌ها به مجوز مربوط نیاز داشته باشد."
     }
     LaunchedEffect(Unit) {
-        if (!firstRunPermissionPrefs.getBoolean("asked", false)) {
-            firstRunPermissionPrefs.edit().putBoolean("asked", true).apply()
-            val requested = mutableListOf(Manifest.permission.CAMERA)
+        val firstRun = !firstRunPermissionPrefs.getBoolean("asked", false)
+        val nearbyPermissionUpgrade = !firstRunPermissionPrefs.getBoolean("nearby_permissions_240", false)
+        if (firstRun || nearbyPermissionUpgrade) {
+            firstRunPermissionPrefs.edit().putBoolean("asked", true).putBoolean("nearby_permissions_240", true).apply()
+            val requested = mutableListOf<String>()
+            if (firstRun) requested += Manifest.permission.CAMERA
             if (Build.VERSION.SDK_INT >= 33) {
                 requested += Manifest.permission.NEARBY_WIFI_DEVICES
-                requested += Manifest.permission.POST_NOTIFICATIONS
-            } else {
+                if (firstRun) requested += Manifest.permission.POST_NOTIFICATIONS
+            } else if (Build.VERSION.SDK_INT <= 32) {
                 requested += Manifest.permission.ACCESS_FINE_LOCATION
+                requested += Manifest.permission.READ_EXTERNAL_STORAGE
+                if (Build.VERSION.SDK_INT <= 28) requested += Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                requested += Manifest.permission.BLUETOOTH_SCAN
+                requested += Manifest.permission.BLUETOOTH_CONNECT
+                requested += Manifest.permission.BLUETOOTH_ADVERTISE
             }
             val missing = requested.distinct().filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) firstRunPermissions.launch(missing.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(nearbyEndpointId, receiverHostMode, files) {
+        if (nearbyEndpointId.isNotBlank() && !receiverHostMode && !sending && nearbySentEndpoint != nearbyEndpointId) {
+            val chosen = files.toList()
+            if (chosen.isNotEmpty()) {
+                nearbySentEndpoint = nearbyEndpointId
+                sending = true
+                progress = 0f
+                transferredBytes = 0L
+                transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
+                startTransferForeground(context, "در حال ارسال فایل با Nearby")
+                nearbyController.sendFiles(nearbyEndpointId, chosen.map { NearbyOutgoingFile(it.uri, it.name, it.size, context.contentResolver.getType(it.uri) ?: "application/octet-stream") }) { fraction, current, total ->
+                    scope.launch(Dispatchers.Main) {
+                        progress = fraction
+                        transferredBytes = current
+                        transferTotalBytes = total
+                        status = "در حال ارسال Nearby: ${current / (1024 * 1024)} از ${total / (1024 * 1024)} مگابایت"
+                    }
+                }
+            }
         }
     }
 
@@ -1067,6 +1190,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         senderWaiting = true
         receiverOn = true
         receiverConnected = false
+        completedReceivedNames = emptyList()
+        nearbySentEndpoint = ""
         senderQrIp = ""
         receiverP2pAddress = ""
         tab = 10
@@ -1074,6 +1199,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         // Bind invitation + transfer sockets before advertising the receiver to peers.
         launchReceiverServer("")
         startTransferForeground(context, "ShareBox آماده دریافت است")
+        nearbyController.startAdvertising(deviceProfile)
         wifiPermissionPurpose = "receiver"
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
@@ -1141,6 +1267,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onReceive = { startReceiverHost() },
                     onFiles = { tab = 5 })
                 8 -> SettingsPage(Modifier.padding(padding), status,
+                    versionName = "2.40.0",
                     languageLabel = when (appLanguage) { "en" -> "English"; "ar" -> "العربية"; else -> "فارسی" },
                     onLanguage = { languageSearch = ""; tab = 16 },
                     profileName = deviceProfile,
@@ -1245,7 +1372,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         try { senderServer?.close() } catch (_: Exception) {}
                         try { invitationServerSocket?.close() } catch (_: Exception) {}
                         try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
-                        senderWaiting = false; sending = false; tab = 0
+                        senderWaiting = false; sending = false; nearbyController.stopAdvertising(); nearbyController.disconnect(); tab = 0
                     })
                 11 -> TransferProgressPage(Modifier.padding(padding), "دریافت", progress, status, sending, receiverConnected, transferredBytes, transferTotalBytes)
                 14 -> TransferProgressPage(Modifier.padding(padding), "ارسال", progress, status, sending, senderConnected, transferredBytes, transferTotalBytes)
@@ -1253,6 +1380,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
                     try { senderServer?.close() } catch (_: Exception) {}
                     pendingDirectPin = ""; pendingDirectDevice = ""; pendingDirectConnectRequested = false
+                    nearbyController.disconnect()
                     tab = 6
                 })
                 12 -> ReceiveCompletePage(Modifier.padding(padding), context, completedReceivedNames, onDone = { tab = 0 }, onFiles = { tab = 5 })
@@ -1288,21 +1416,18 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 6 -> ConnectionOptionsPage(
                     Modifier.padding(padding),
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
-                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; tab = 13; discoverWifiDirect() }
+                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; nearbyPeers.clear(); tab = 13; nearbyController.startDiscovery() }
                 )
                 13 -> NearbySearchPage(
-                    Modifier.padding(padding), wifiDirectPeers.toList(), status, selectedSenderName,
-                    onRefresh = { discoverWifiDirect() },
-                    onConnect = {
-                        device ->
-                        pendingNearbyInvite = pendingDirectPin.length != 6
-                        pendingDirectConnectRequested = true
-                        selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }
-                        status = "در حال اتصال به ${selectedSenderName}؛ انتقال پس از اتصال خودکار آغاز می‌شود."
+                    Modifier.padding(padding), nearbyPeers.toList(), status, selectedSenderName,
+                    onRefresh = { nearbyPeers.clear(); nearbyController.startDiscovery() },
+                    onConnect = { peer ->
+                        selectedSenderName = peer.name
+                        status = "در حال اتصال Nearby به ${peer.name}؛ انتقال پس از اتصال شروع می‌شود."
                         tab = 15
-                        wifiDirectController.connect(device)
+                        nearbyController.requestConnection(peer, deviceProfile)
                     },
-                    onBack = { tab = 6 }
+                    onBack = { nearbyController.stopDiscovery(); tab = 6 }
                 )
             }
         }
@@ -1738,8 +1863,8 @@ private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFi
 
 @Composable
 private fun NearbySearchPage(
-    modifier: Modifier, peers: List<WifiP2pDevice>, status: String, selectedName: String,
-    onRefresh: () -> Unit, onConnect: (WifiP2pDevice) -> Unit, onBack: () -> Unit
+    modifier: Modifier, peers: List<NearbyPeer>, status: String, selectedName: String,
+    onRefresh: () -> Unit, onConnect: (NearbyPeer) -> Unit, onBack: () -> Unit
 ) {
     Column(modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1751,7 +1876,7 @@ private fun NearbySearchPage(
                 Icon(Icons.Default.Wifi, null, tint = Blue, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(if (peers.isEmpty()) "در حال جست‌وجوی گوشی‌ها…" else "گوشی‌های پیدا‌شده", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("در گوشی مقصد ابتدا «دریافت» را فعال کن. سپس Wi‑Fi و Wi‑Fi Direct هر دو گوشی روشن باشد؛ نیازی به مودم مشترک نیست.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("در گوشی مقصد ابتدا «دریافت» را فعال کن. Google Nearby دستگاه‌ها را بدون مودم مشترک پیدا می‌کند.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(7.dp)); Text("جست‌وجوی دوباره") }
             }
@@ -1772,8 +1897,8 @@ private fun NearbySearchPage(
                         Icon(Icons.Default.PhoneAndroid, null, tint = Blue, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(device.deviceName.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(if (device.status == WifiP2pDevice.AVAILABLE) "آماده اتصال" else "دستگاه نزدیک ShareBox", color = Muted, fontSize = 11.sp)
+                            Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("دستگاه نزدیک ShareBox", color = Muted, fontSize = 11.sp)
                         }
                         Text("انتخاب", color = Blue, fontWeight = FontWeight.Bold)
                     }
@@ -1850,7 +1975,7 @@ private fun SendSelectionPage(
 }
 
 @Composable
-private fun SettingsPage(modifier: Modifier, status: String, languageLabel: String, onLanguage: () -> Unit, profileName: String, profiles: List<String>, onProfile: (String) -> Unit, onHelp: () -> Unit) {
+private fun SettingsPage(modifier: Modifier, status: String, versionName: String, languageLabel: String, onLanguage: () -> Unit, profileName: String, profiles: List<String>, onProfile: (String) -> Unit, onHelp: () -> Unit) {
     var profileExpanded by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize().padding(20.dp)) {
         Text("تنظیمات ShareBox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -1891,6 +2016,13 @@ private fun SettingsPage(modifier: Modifier, status: String, languageLabel: Stri
                     Spacer(Modifier.width(6.dp))
                     Icon(Icons.Default.ChevronRight, null, tint = Muted)
                 }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("نسخه برنامه", color = Color.White, modifier = Modifier.weight(1f))
+                Text(versionName, color = Blue, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.weight(1f))
