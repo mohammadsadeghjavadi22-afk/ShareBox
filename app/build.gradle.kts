@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "2.26-ui-localization-fix"
+        versionCode = 27
+        versionName = "2.27-connection-transfer-fix"
     }
     buildFeatures { compose = true }
     compileOptions {

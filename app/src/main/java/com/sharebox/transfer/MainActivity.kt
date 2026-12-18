@@ -488,6 +488,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var senderConnected by remember { mutableStateOf(false) }
     var receiverConnected by remember { mutableStateOf(false) }
     var pendingDirectPin by remember { mutableStateOf("") }
+    var pendingDirectHost by remember { mutableStateOf("") }
     var pendingDirectDevice by remember { mutableStateOf("") }
     var pendingDirectConnectRequested by remember { mutableStateOf(false) }
     var receiverTransferStarted by remember { mutableStateOf(false) }
@@ -844,7 +845,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                                 if (pendingNearbyInvite || directPin.length == 6) {
                                     pendingNearbyInvite = false
                                     pendingDirectPin = ""
-                                    beginDirectInvite(address, directPin)
+                                    // The scanned QR contains the receiver's group-owner IP.
+                                    // Prefer that session address; fall back to the negotiated P2P address.
+                                    val qrHost = pendingDirectHost
+                                    pendingDirectHost = ""
+                                    beginDirectInvite(qrHost.ifBlank { address }, directPin)
                                 }
                             }
                         }
@@ -856,11 +861,17 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
     LaunchedEffect(wifiDirectPeers.map { it.deviceAddress }, pendingDirectPin, pendingDirectDevice) {
         if (pendingDirectPin.length == 6 && !pendingDirectConnectRequested) {
+            fun normalized(value: String): String = value.trim()
+                .replace(Regex("^DIRECT-[^-]+-", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("[^A-Za-z0-9]"), "")
+                .lowercase(Locale.ROOT)
+            val qrName = normalized(pendingDirectDevice)
             val exactMatch = wifiDirectPeers.firstOrNull {
-                pendingDirectDevice.isNotBlank() && it.deviceName.equals(pendingDirectDevice, ignoreCase = true)
+                val peerName = normalized(it.deviceName)
+                qrName.isNotBlank() && peerName.isNotBlank() && (peerName == qrName || peerName.contains(qrName) || qrName.contains(peerName))
             }
-            // Some Android builds expose a P2P name different from Build.MODEL.
-            // Auto-connect only on an exact match or when there is exactly one peer.
+            // Android may prepend a DIRECT-xx- prefix or slightly alter the advertised model name.
+            // If several unrelated peers are visible, never guess: the PIN must not be sent to a random phone.
             val match = exactMatch ?: wifiDirectPeers.singleOrNull()
             if (match != null) {
                 pendingDirectConnectRequested = true
@@ -947,9 +958,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val scannedIp = scanned.getQueryParameter("ip").orEmpty()
                 val scannedPin = scanned.getQueryParameter("pin").orEmpty()
                 val scannedDevice = scanned.getQueryParameter("device").orEmpty()
-                if (scanned.scheme == "sharebox" && scannedPin.length == 6) {
+                val scannedPort = scanned.getQueryParameter("port")?.toIntOrNull() ?: PORT
+                if (scanned.scheme == "sharebox" && scanned.authority == "connect" && scannedPin.length == 6 && scannedPort == PORT) {
                     receiverHostMode = false
                     pendingDirectPin = scannedPin
+                    pendingDirectHost = scannedIp
                     pendingDirectDevice = scannedDevice
                     pendingDirectConnectRequested = false
                     pendingNearbyInvite = false
@@ -957,7 +970,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     tab = 15
                     wifiDirectPeers.clear()
                     discoverWifiDirect()
-                } else status = "QR معتبر ShareBox نیست."
+                } else status = "QR معتبر ShareBox نیست یا اطلاعات اتصال آن ناقص است."
             } catch (_: Exception) { status = "خواندن QR ناموفق بود." }
         }
     }
@@ -1669,7 +1682,7 @@ private fun NearbySearchPage(
                 Icon(Icons.Default.Wifi, null, tint = Blue, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(if (peers.isEmpty()) "در حال جست‌وجوی گوشی‌ها…" else "گوشی‌های پیدا‌شده", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("هر دو گوشی باید Wi‑Fi و قابلیت Wi‑Fi Direct را روشن داشته باشند.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("در گوشی مقصد ابتدا «دریافت» را فعال کن. سپس Wi‑Fi و Wi‑Fi Direct هر دو گوشی روشن باشد؛ نیازی به مودم مشترک نیست.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(7.dp)); Text("جست‌وجوی دوباره") }
             }
@@ -1679,7 +1692,7 @@ private fun NearbySearchPage(
                 Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = Blue)
                     Spacer(Modifier.height(10.dp))
-                    Text("منتظر پیدا شدن گوشی دریافت‌کننده هستیم", color = Muted, fontSize = 12.sp)
+                    Text("اگر گوشی پیدا نشد، مطمئن شو دریافت در گوشی مقصد فعال است؛ سپس جست‌وجو را دوباره بزن.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
         } else {
@@ -2123,10 +2136,10 @@ private fun ConnectionQr(ip: String, pin: String, deviceName: String) {
             .build().toString()
     }
     val bitmap = remember(payload) { if (pin.length == 6) createQrBitmap(payload) else null }
-    if (bitmap != null) {
+    if (bitmap != null && ip.isNotBlank()) {
         Image(bitmap = bitmap.asImageBitmap(), contentDescription = "QR اتصال ShareBox", modifier = Modifier.size(164.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(7.dp))
     } else {
-        Text("QR پس از آماده‌شدن اتصال نمایش داده می‌شود", color = Muted, fontSize = 10.sp)
+        Text("در حال آماده‌سازی اتصال مستقیم؛ QR پس از آماده‌شدن شبکه نمایش داده می‌شود", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -2239,7 +2252,8 @@ private fun stopTransferForeground(context: Context) {
     try { context.stopService(Intent(context, TransferForegroundService::class.java)) } catch (_: Exception) { }
 }
 
-private const val TRANSFER_CHUNK_SIZE = 1024 * 1024
+private const val TRANSFER_CHUNK_SIZE = 4 * 1024 * 1024
+private const val MAX_TRANSFER_FILE_SIZE = 100L * 1024 * 1024 * 1024
 
 private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: String, pin: String, activeSocket: java.util.concurrent.atomic.AtomicReference<Socket?>, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
     var socket: Socket? = null
@@ -2292,7 +2306,7 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
         val sizes = files.map { file ->
             if (file.size >= 0) file.size else context.contentResolver.openAssetFileDescriptor(file.uri, "r")?.use { it.length } ?: -1L
         }
-        if (sizes.any { it < 0L || it > 20_000_000_000L }) throw IllegalStateException("اندازه یکی از فایل‌ها مشخص نیست یا بیش از حد مجاز است")
+        if (sizes.any { it < 0L || it > MAX_TRANSFER_FILE_SIZE }) throw IllegalStateException("اندازه یکی از فایل‌ها مشخص نیست یا بیش از حد مجاز است")
         val total = sizes.sum().coerceAtLeast(1L)
         val contentHashes = files.mapIndexed { index, file -> sha256ContentUri(context, file.uri, sizes[index]) }
         var sentAll = 0L
@@ -2399,7 +2413,7 @@ private suspend fun sendBatchAsServer(
         val sizes = files.map { file ->
             if (file.size >= 0) file.size else context.contentResolver.openAssetFileDescriptor(file.uri, "r")?.use { it.length } ?: -1L
         }
-        if (sizes.any { it < 0L || it > 20_000_000_000L }) throw IllegalStateException("اندازه یکی از فایل‌ها مشخص نیست یا بیش از حد مجاز است")
+        if (sizes.any { it < 0L || it > MAX_TRANSFER_FILE_SIZE }) throw IllegalStateException("اندازه یکی از فایل‌ها مشخص نیست یا بیش از حد مجاز است")
         val total = sizes.sum().coerceAtLeast(1L)
         val contentHashes = files.mapIndexed { index, file -> sha256ContentUri(context, file.uri, sizes[index]) }
         var sentAll = 0L
@@ -2548,7 +2562,7 @@ private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: 
         val rawName = input.readUTF().substringAfterLast('/').substringAfterLast('\\').take(180)
         val name = rawName.replace(Regex("[\\u0000-\\u001F]"), "_").ifBlank { "ShareBox-file" }
         val size = input.readLong()
-        if (size < 0L || size > 20_000_000_000L) throw IllegalArgumentException("اندازه فایل نامعتبر است")
+        if (size < 0L || size > MAX_TRANSFER_FILE_SIZE) throw IllegalArgumentException("اندازه فایل نامعتبر است")
         val expectedHash = ByteArray(32)
         input.readFully(expectedHash)
         val partial = File(transferDir, "$transferId.part")
@@ -2713,7 +2727,7 @@ private suspend fun receiveBatchAsClient(
         val rawName = input.readUTF().substringAfterLast('/').substringAfterLast('\\').take(180)
         val name = rawName.replace(Regex("[\\u0000-\\u001F]"), "_").ifBlank { "ShareBox-file" }
         val size = input.readLong()
-        if (size < 0L || size > 20_000_000_000L) throw IllegalArgumentException("اندازه فایل نامعتبر است")
+        if (size < 0L || size > MAX_TRANSFER_FILE_SIZE) throw IllegalArgumentException("اندازه فایل نامعتبر است")
         val expectedHash = ByteArray(32)
         input.readFully(expectedHash)
         val partial = File(transferDir, "$transferId.part")

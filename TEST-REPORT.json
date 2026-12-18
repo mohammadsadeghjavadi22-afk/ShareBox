@@ -1,21 +1,17 @@
 {
-  "version": "2.25",
-  "language_support": {
-    "default": "fa",
-    "available": ["fa", "en", "ar"],
-    "preference_persistence": "implemented",
-    "compose_text_translation": "implemented_for_app_ui_strings",
-    "layout_direction": {"fa": "rtl", "ar": "rtl", "en": "ltr"}
+  "version": "2.27",
+  "source_checks": {
+    "qr_payload_port_validated": true,
+    "qr_session_ip_used_after_p2p_group_formed": true,
+    "qr_hidden_until_receiver_ip_available": true,
+    "peer_name_matching_handles_direct_prefix": true,
+    "ambiguous_peer_selection_avoids_random_choice": true,
+    "transfer_chunk_size_bytes": 4194304,
+    "max_file_size_bytes": 107374182400,
+    "transfer_streaming": true
   },
-  "static_checks": {
-    "source_files_updated": true,
-    "manifest_rtl_enabled": true,
-    "version_code_incremented": true
-  },
-  "apk_build": "not_run",
-  "two_device_test": "not_run",
-  "notes": [
-    "Keyboard language remains controlled by Android and the selected keyboard app.",
-    "File names, installed app names, and device names are intentionally not translated."
-  ]
+  "apk_build": "not_run_gradle_and_android_sdk_unavailable",
+  "two_device_qr_test": "not_run",
+  "two_device_nearby_discovery_test": "not_run",
+  "large_file_transfer_test": "not_run"
 }
