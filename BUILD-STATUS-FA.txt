@@ -1,6 +1,6 @@
-وضعیت ساخت ShareBox 2.40.1
+وضعیت نسخه ۲.۳۴
 
-- اصلاح سازگاری Kotlin: پلاگین‌های Kotlin Android و Compose به 2.4.0 ارتقا یافتند تا metadata نسخهٔ 2.4.0 کتابخانهٔ Google Play services Nearby 19.5.1 را پشتیبانی کنند.
-- اصلاح nullability: دسترسی به Payload.File و Uri در NearbyConnectionsController به‌صورت null-safe انجام می‌شود.
-- بررسی XML manifest و صحت ساختار ZIP در زمان بسته‌بندی انجام می‌شود.
-- Build واقعی Gradle، تولید APK و آزمایش روی دستگاه انجام نشده است؛ محیط فعلی فاقد Gradle/Wrapper و Android SDK قابل استفاده است.
+- تغییرات سورس QR device-ID اعمال شد.
+- فایل ZIP و صحت ساختار آرشیو بررسی می‌شود.
+- APK ساخته نشده است؛ محیط فعلی Android SDK/Gradle قابل استفاده ندارد.
+- اتصال Wi-Fi Direct باید روی دو گوشی واقعی و با نسخه‌های Android متفاوت آزمایش شود.

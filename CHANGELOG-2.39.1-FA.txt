@@ -1,8 +1,0 @@
-ShareBox 2.39.1 — اصلاح خطای Build در GitHub Actions
-
-- رفع دسترسی خارج از scope به receiverP2pAddress در ReceivePage با افزودن پارامتر ورودی.
-- افزودن deviceProfile به‌عنوان پارامتر ورودی ReceivePage نیز، تا این Composable به state محلی ShareBoxApp وابسته نباشد.
-- منطق QR و اتصال تغییر نکرده است؛ این اصلاح صرفاً محدودهٔ دسترسی متغیرها را درست می‌کند.
-- نسخهٔ برنامه: versionCode=40، versionName=2.39.1-build-fix.
-
-وضعیت آزمون: بررسی ایستای سورس و ZIP انجام شده است. Build کامل Gradle و تست GitHub Actions در این محیط اجرا نشده است.

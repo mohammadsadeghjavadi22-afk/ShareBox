@@ -21,7 +21,6 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.os.Build
 import android.os.Environment
-import android.os.ParcelFileDescriptor
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -465,10 +464,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var tab by remember { mutableIntStateOf(0) }
     val languagePrefs = remember { context.getSharedPreferences("sharebox_settings", Context.MODE_PRIVATE) }
     var appLanguage by remember { mutableStateOf(languagePrefs.getString("app_language", "fa")?.takeIf { it in setOf("fa", "en", "ar") } ?: "fa") }
-    // Keep the real Android model name; the user customizes only the round avatar.
-    val deviceProfile = remember { Build.MODEL.ifBlank { "Android" } }
-    val avatarOptions = remember { listOf("🙂", "😎", "🤖", "🐱", "🐼", "🦊", "🐸", "🐵", "🐻", "🐯", "🦁", "🐨", "🐰", "🐧", "🦉", "🦄", "🐙", "🦋", "🌸", "🌻", "⭐", "🌙", "🔥", "💎", "🚀", "🎧", "⚽", "🎮", "🍀", "🌈") }
-    var avatarIndex by remember { mutableIntStateOf(languagePrefs.getInt("device_avatar", 0).coerceIn(0, 29)) }
+    val profileOptions = remember { (1..30).map { "ShareBox Phone %02d".format(Locale.US, it) } }
+    var deviceProfile by remember { mutableStateOf(languagePrefs.getString("device_profile", "")?.takeIf { it in profileOptions } ?: Build.MODEL.ifBlank { profileOptions.first() }) }
     var languageSearch by remember { mutableStateOf("") }
     var files by remember { mutableStateOf(listOf<PickedFile>()) }
     var ip by remember { mutableStateOf(TransferRuntime.receiverIp.ifBlank { localIp(context).orEmpty() }) }
@@ -506,97 +503,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     val activeSendSocket = TransferRuntime.activeSendSocket
     val activeReceiveSocket = TransferRuntime.activeReceiveSocket
     var history by remember { mutableStateOf(loadHistory(context)) }
-    val nearbyPeers = remember { mutableStateListOf<NearbyPeer>() }
-    var nearbyEndpointId by remember { mutableStateOf("") }
-    var nearbySentEndpoint by remember { mutableStateOf("") }
-    val nearbyController = remember(context) {
-        NearbyConnectionsController(
-            context = context,
-            onPeerFound = { peer ->
-                nearbyPeers.removeAll { it.endpointId == peer.endpointId }
-                nearbyPeers.add(peer)
-            },
-            onPeerLost = { endpointId -> nearbyPeers.removeAll { it.endpointId == endpointId } },
-            onStatus = { message ->
-                status = message
-                if (message.startsWith("ارسال ") && message.contains("Nearby کامل شد")) {
-                    sending = false
-                    senderConnected = true
-                    progress = 1f
-                    nearbySentEndpoint = ""
-                    stopTransferForeground(context)
-                    history = (files.map { "ارسال: ${it.name}" } + history).take(100)
-                    saveHistory(context, history)
-                } else if (message.startsWith("ارسال Nearby ناموفق") || message.startsWith("زمان انتقال Nearby")) {
-                    sending = false
-                    nearbySentEndpoint = ""
-                    stopTransferForeground(context)
-                }
-            },
-            onConnected = { endpointId, remoteName ->
-                nearbyEndpointId = endpointId
-                if (receiverHostMode) {
-                    receiverConnected = true
-                    completedReceivedNames = emptyList()
-                    senderWaiting = false
-                    sending = true
-                    progress = 0f
-                    startTransferForeground(context, "در حال دریافت فایل با Nearby")
-                    status = "${remoteName.ifBlank { "گوشی فرستنده" }} با Nearby متصل شد؛ آماده دریافت فایل هستیم."
-                    tab = 11
-                } else {
-                    senderConnected = true
-                    val chosen = files.toList()
-                    if (chosen.isEmpty()) {
-                        status = "اتصال برقرار شد؛ ابتدا فایل‌ها را انتخاب کن."
-                    } else {
-                        sending = false
-                        progress = 0f
-                        transferredBytes = 0L
-                        transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
-                        tab = 14
-                        status = "اتصال Nearby برقرار شد؛ آماده شروع ارسال فایل‌ها."
-                    }
-                }
-            },
-            onDisconnected = { endpointId ->
-                if (nearbyEndpointId == endpointId) nearbyEndpointId = ""
-                nearbySentEndpoint = ""
-                if (sending) sending = false
-                receiverConnected = false
-                stopTransferForeground(context)
-                status = "اتصال Nearby قطع شد."
-            },
-            onIncomingFile = { name, size, _ ->
-                completedReceivedNames = completedReceivedNames + name
-                history = (listOf("دریافت: $name") + history).take(100)
-                saveHistory(context, history)
-                transferredBytes = size
-                transferTotalBytes = size
-                progress = 1f
-                status = "دریافت $name کامل شد."
-            },
-            onIncomingProgress = { name, current, total ->
-                transferredBytes = current
-                transferTotalBytes = total
-                progress = if (total > 0L) current.toFloat() / total else 0f
-                status = "دریافت $name: ${current / (1024 * 1024)} از ${total / (1024 * 1024)} مگابایت"
-            },
-            onIncomingBatchComplete = {
-                sending = false
-                progress = 1f
-                status = "دریافت ${completedReceivedNames.size} فایل با Nearby کامل شد."
-                stopTransferForeground(context)
-                tab = 12
-            },
-            onIncomingBatchStarted = {
-                completedReceivedNames = emptyList()
-                progress = 0f
-                transferredBytes = 0L
-                transferTotalBytes = 0L
-            }
-        )
-    }
     var apps by remember { mutableStateOf(emptyList<InstalledApp>()) }
     var appsLoading by remember { mutableStateOf(false) }
     val selectedApps = remember { mutableStateListOf<InstalledApp>() }
@@ -606,95 +512,18 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         val denied = result.filterValues { !it }.keys
         if (denied.isNotEmpty()) status = "بعضی مجوزها داده نشدند؛ ممکن است اسکن QR یا کشف گوشی‌ها به مجوز مربوط نیاز داشته باشد."
     }
-    var nearbyPermissionAction by remember { mutableStateOf("") }
-    var shouldCreateReceiverGroup by remember { mutableStateOf(false) }
-    val nearbyPermissionsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        val wifiPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-        val wifiGranted = ContextCompat.checkSelfPermission(context, wifiPermission) == PackageManager.PERMISSION_GRANTED
-        val bluetoothPermissions = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE) else emptyList()
-        val bluetoothGranted = bluetoothPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
-        when (nearbyPermissionAction) {
-            "advertise" -> {
-                // Wi-Fi Direct and Nearby share the Wi-Fi-nearby/location permission.
-                // Start QR hosting even if the user declines optional Bluetooth permissions.
-                if (wifiGranted) shouldCreateReceiverGroup = true
-                else status = "برای QR با Wi-Fi Direct مجوز دستگاه‌های نزدیک لازم است."
-                if (bluetoothGranted && wifiGranted) nearbyController.startAdvertising("${avatarIndex}|${deviceProfile.take(24)}")
-                else if (!bluetoothGranted) status = "QR می‌تواند مستقل کار کند؛ برای روش گوشی‌های نزدیک مجوز بلوتوث را هم فعال کن."
-            }
-            "discover" -> {
-                if (bluetoothGranted && wifiGranted) nearbyController.startDiscovery()
-                else status = "برای پیدا کردن گوشی‌های نزدیک، مجوزهای بلوتوث و دستگاه‌های نزدیک لازم‌اند."
-            }
-        }
-        nearbyPermissionAction = ""
-    }
-    fun requestNearbyPermissions(action: String) {
-        val required = buildList {
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            if (Build.VERSION.SDK_INT >= 31) {
-                add(Manifest.permission.BLUETOOTH_SCAN)
-                add(Manifest.permission.BLUETOOTH_CONNECT)
-                add(Manifest.permission.BLUETOOTH_ADVERTISE)
-            } else {
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
-        }
-        val missing = required.distinct().filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) {
-            if (action == "advertise") {
-                nearbyController.startAdvertising("${avatarIndex}|${deviceProfile.take(24)}")
-                shouldCreateReceiverGroup = true
-            } else if (action == "discover") nearbyController.startDiscovery()
-        } else {
-            nearbyPermissionAction = action
-            nearbyPermissionsLauncher.launch(missing.toTypedArray())
-        }
-    }
     LaunchedEffect(Unit) {
-        val firstRun = !firstRunPermissionPrefs.getBoolean("asked", false)
-        val nearbyPermissionUpgrade = !firstRunPermissionPrefs.getBoolean("nearby_permissions_240", false)
-        if (firstRun || nearbyPermissionUpgrade) {
-            firstRunPermissionPrefs.edit().putBoolean("asked", true).putBoolean("nearby_permissions_240", true).apply()
-            val requested = mutableListOf<String>()
-            if (firstRun) requested += Manifest.permission.CAMERA
+        if (!firstRunPermissionPrefs.getBoolean("asked", false)) {
+            firstRunPermissionPrefs.edit().putBoolean("asked", true).apply()
+            val requested = mutableListOf(Manifest.permission.CAMERA)
             if (Build.VERSION.SDK_INT >= 33) {
                 requested += Manifest.permission.NEARBY_WIFI_DEVICES
-                if (firstRun) requested += Manifest.permission.POST_NOTIFICATIONS
-            } else if (Build.VERSION.SDK_INT <= 32) {
+                requested += Manifest.permission.POST_NOTIFICATIONS
+            } else {
                 requested += Manifest.permission.ACCESS_FINE_LOCATION
-                requested += Manifest.permission.READ_EXTERNAL_STORAGE
-                if (Build.VERSION.SDK_INT <= 28) requested += Manifest.permission.WRITE_EXTERNAL_STORAGE
-            }
-            if (Build.VERSION.SDK_INT >= 31) {
-                requested += Manifest.permission.BLUETOOTH_SCAN
-                requested += Manifest.permission.BLUETOOTH_CONNECT
-                requested += Manifest.permission.BLUETOOTH_ADVERTISE
             }
             val missing = requested.distinct().filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) firstRunPermissions.launch(missing.toTypedArray())
-        }
-    }
-
-    LaunchedEffect(nearbyEndpointId, receiverHostMode, files) {
-        if (nearbyEndpointId.isNotBlank() && !receiverHostMode && !sending && nearbySentEndpoint != nearbyEndpointId) {
-            val chosen = files.toList()
-            if (chosen.isNotEmpty()) {
-                nearbySentEndpoint = nearbyEndpointId
-                sending = true
-                progress = 0f
-                transferredBytes = 0L
-                transferTotalBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
-                startTransferForeground(context, "در حال ارسال فایل با Nearby")
-                nearbyController.sendFiles(nearbyEndpointId, chosen.map { NearbyOutgoingFile(it.uri, it.name, it.size, context.contentResolver.getType(it.uri) ?: "application/octet-stream") }) { fraction, current, total ->
-                    scope.launch(Dispatchers.Main) {
-                        progress = fraction
-                        transferredBytes = current
-                        transferTotalBytes = total
-                        status = "در حال ارسال Nearby: ${current / (1024 * 1024)} از ${total / (1024 * 1024)} مگابایت"
-                    }
-                }
-            }
         }
     }
 
@@ -1059,18 +888,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             onLocalDeviceAddress = { address -> receiverP2pAddress = address }
         )
     }
-    LaunchedEffect(shouldCreateReceiverGroup) {
-        if (shouldCreateReceiverGroup) {
-            shouldCreateReceiverGroup = false
-            wifiDirectController.createReceiverGroup()
-        }
-    }
-
     // Keep refreshing the Wi-Fi Direct peer list after a QR scan. Some Android
     // vendors do not reliably emit PEERS_CHANGED after the first discovery call.
     LaunchedEffect(pendingDirectPin, pendingDirectConnectRequested) {
         if (pendingDirectPin.length == 6 && !pendingDirectConnectRequested) {
-            repeat(24) {
+            repeat(20) {
                 if (pendingDirectConnectRequested || pendingDirectPin.length != 6) return@LaunchedEffect
                 wifiDirectController.refreshPeers()
                 delay(1200)
@@ -1094,14 +916,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val peerName = normalized(it.deviceName)
                 qrName.isNotBlank() && peerName.isNotBlank() && peerName == qrName
             }
-            // Wi-Fi Direct addresses can be randomized or masked by Android/OEM builds.
-            // Prefer the exact QR address, then accept only one exact normalized name.
-            // Never use substring matching or guess among multiple similarly named phones.
-            // The six-digit invitation PIN is checked before any file payload is sent,
-            // so a sole visible peer is a safe last resort when the MAC and model label
-            // are both hidden by the platform. With multiple peers, never guess.
-            val match = exactAddressMatch ?: exactNameMatches.singleOrNull() ?:
-                if (wifiDirectPeers.size == 1) wifiDirectPeers.singleOrNull() else null
+            // Prefer the QR P2P address when it still matches. Android vendors may
+            // randomize or mask the Wi-Fi Direct address between QR creation and scan,
+            // so a stale address must not block a safe fallback to one exact device-name
+            // match, or to the only discovered peer. Never use partial-name matching.
+            val match = exactAddressMatch ?:
+                (exactNameMatches.singleOrNull() ?: if (exactNameMatches.isEmpty()) wifiDirectPeers.singleOrNull() else null)
             if (match != null) {
                 pendingDirectConnectRequested = true
                 selectedSenderName = match.deviceName.ifBlank { "گوشی ShareBox" }
@@ -1200,20 +1020,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     status = "QR خوانده شد؛ در حال اتصال مستقیم به همان گوشی..."
                     tab = 15
                     wifiDirectPeers.clear()
-                    // Prefer the exact Wi-Fi Direct address embedded in the QR. This
-                    // avoids waiting for Android's often-delayed peer list after scanning.
-                    // If the OS masks the address or rejects it, fall back to discovery.
-                    val usableP2pAddress = scannedP2pAddress.isNotBlank() && !scannedP2pAddress.equals("02:00:00:00:00:00", true)
-                    if (usableP2pAddress) {
-                        pendingDirectConnectRequested = true
-                        selectedSenderName = scannedDevice.ifBlank { "گوشی دریافت‌کننده" }
-                        wifiDirectController.connectAddress(scannedP2pAddress, selectedSenderName) {
-                            pendingDirectConnectRequested = false
-                            wifiDirectController.discover()
-                        }
-                    } else {
-                        wifiDirectController.discover()
-                    }
+                    // QR connection requires a Wi-Fi Direct peer discovery before connect().
+                    // NSD discovery alone only finds TCP services and cannot establish a P2P group.
+                    wifiDirectController.discover()
                 } else status = "QR معتبر ShareBox نیست یا اطلاعات اتصال آن ناقص است."
             } catch (_: Exception) { status = "خواندن QR ناموفق بود." }
         }
@@ -1255,8 +1064,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         senderWaiting = true
         receiverOn = true
         receiverConnected = false
-        completedReceivedNames = emptyList()
-        nearbySentEndpoint = ""
         senderQrIp = ""
         receiverP2pAddress = ""
         tab = 10
@@ -1264,10 +1071,13 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         // Bind invitation + transfer sockets before advertising the receiver to peers.
         launchReceiverServer("")
         startTransferForeground(context, "ShareBox آماده دریافت است")
-        // Request the shared Wi-Fi/nearby permission and optional Bluetooth permissions
-        // only once. The previous code launched two permission dialogs concurrently,
-        // which could leave QR receiver setup waiting indefinitely on some Android builds.
-        requestNearbyPermissions("advertise")
+        wifiPermissionPurpose = "receiver"
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            wifiDirectController.createReceiverGroup()
+        } else {
+            wifiPermissionLauncher.launch(arrayOf(permission))
+        }
     }
 
     fun startSenderHost(allowPreparingApps: Boolean = false) {
@@ -1328,14 +1138,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onReceive = { startReceiverHost() },
                     onFiles = { tab = 5 })
                 8 -> SettingsPage(Modifier.padding(padding), status,
-                    versionName = "2.40.5",
                     languageLabel = when (appLanguage) { "en" -> "English"; "ar" -> "العربية"; else -> "فارسی" },
                     onLanguage = { languageSearch = ""; tab = 16 },
                     profileName = deviceProfile,
-                    avatar = avatarOptions[avatarIndex],
-                    avatarOptions = avatarOptions,
-                    selectedAvatar = avatarIndex,
-                    onAvatar = { value -> avatarIndex = value; languagePrefs.edit().putInt("device_avatar", value).apply() },
+                    profiles = profileOptions,
+                    onProfile = { value -> deviceProfile = value; languagePrefs.edit().putString("device_profile", value).apply() },
                     onHelp = { status = "برای انتقال، گوشی دریافت‌کننده باید آماده باشد و فرستنده QR را اسکن کند." })
                 16 -> LanguagePage(
                     modifier = Modifier.padding(padding),
@@ -1435,7 +1242,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         try { senderServer?.close() } catch (_: Exception) {}
                         try { invitationServerSocket?.close() } catch (_: Exception) {}
                         try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
-                        senderWaiting = false; sending = false; nearbyController.stopAdvertising(); nearbyController.disconnect(); tab = 0
+                        senderWaiting = false; sending = false; tab = 0
                     })
                 11 -> TransferProgressPage(Modifier.padding(padding), "دریافت", progress, status, sending, receiverConnected, transferredBytes, transferTotalBytes)
                 14 -> TransferProgressPage(Modifier.padding(padding), "ارسال", progress, status, sending, senderConnected, transferredBytes, transferTotalBytes)
@@ -1443,7 +1250,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     try { activeSendSocket.getAndSet(null)?.close() } catch (_: Exception) {}
                     try { senderServer?.close() } catch (_: Exception) {}
                     pendingDirectPin = ""; pendingDirectDevice = ""; pendingDirectConnectRequested = false
-                    nearbyController.disconnect()
                     tab = 6
                 })
                 12 -> ReceiveCompletePage(Modifier.padding(padding), context, completedReceivedNames, onDone = { tab = 0 }, onFiles = { tab = 5 })
@@ -1479,18 +1285,21 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 6 -> ConnectionOptionsPage(
                     Modifier.padding(padding),
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
-                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; nearbyPeers.clear(); tab = 13; requestNearbyPermissions("discover") }
+                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; tab = 13; discoverWifiDirect() }
                 )
                 13 -> NearbySearchPage(
-                    Modifier.padding(padding), nearbyPeers.toList(), status, selectedSenderName,
-                    onRefresh = { nearbyPeers.clear(); requestNearbyPermissions("discover") },
-                    onConnect = { peer ->
-                        selectedSenderName = peer.name
-                        status = "در حال اتصال Nearby به ${peer.name}؛ انتقال پس از اتصال شروع می‌شود."
+                    Modifier.padding(padding), wifiDirectPeers.toList(), status, selectedSenderName,
+                    onRefresh = { discoverWifiDirect() },
+                    onConnect = {
+                        device ->
+                        pendingNearbyInvite = pendingDirectPin.length != 6
+                        pendingDirectConnectRequested = true
+                        selectedSenderName = device.deviceName.ifBlank { "گوشی ShareBox" }
+                        status = "در حال اتصال به ${selectedSenderName}؛ انتقال پس از اتصال خودکار آغاز می‌شود."
                         tab = 15
-                        nearbyController.requestConnection(peer, "${avatarIndex}|${deviceProfile.take(24)}")
+                        wifiDirectController.connect(device)
                     },
-                    onBack = { nearbyController.stopDiscovery(); tab = 6 }
+                    onBack = { tab = 6 }
                 )
             }
         }
@@ -1860,17 +1669,7 @@ private fun SendPage(modifier: Modifier, files: List<PickedFile>, ip: String, pi
 }
 
 @Composable
-private fun ReceivePage(
-    modifier: Modifier,
-    receiverOn: Boolean,
-    ip: String,
-    pin: String,
-    status: String,
-    progress: Float,
-    deviceProfile: String = "",
-    receiverP2pAddress: String = "",
-    onToggle: () -> Unit
-) {
+private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin: String, status: String, progress: Float, onToggle: () -> Unit) {
     Column(modifier.fillMaxSize().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("دریافت فایل", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
         Text("برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند.", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
@@ -1926,8 +1725,8 @@ private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFi
 
 @Composable
 private fun NearbySearchPage(
-    modifier: Modifier, peers: List<NearbyPeer>, status: String, selectedName: String,
-    onRefresh: () -> Unit, onConnect: (NearbyPeer) -> Unit, onBack: () -> Unit
+    modifier: Modifier, peers: List<WifiP2pDevice>, status: String, selectedName: String,
+    onRefresh: () -> Unit, onConnect: (WifiP2pDevice) -> Unit, onBack: () -> Unit
 ) {
     Column(modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1939,7 +1738,7 @@ private fun NearbySearchPage(
                 Icon(Icons.Default.Wifi, null, tint = Blue, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(if (peers.isEmpty()) "در حال جست‌وجوی گوشی‌ها…" else "گوشی‌های پیدا‌شده", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("در گوشی مقصد ابتدا «دریافت» را فعال کن. Google Nearby دستگاه‌ها را بدون مودم مشترک پیدا می‌کند.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("در گوشی مقصد ابتدا «دریافت» را فعال کن. سپس Wi‑Fi و Wi‑Fi Direct هر دو گوشی روشن باشد؛ نیازی به مودم مشترک نیست.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(7.dp)); Text("جست‌وجوی دوباره") }
             }
@@ -1957,13 +1756,11 @@ private fun NearbySearchPage(
             peers.forEach { device ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { onConnect(device) }) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0xFF28243B)), contentAlignment = Alignment.Center) {
-                            Text(device.avatar, fontSize = 23.sp)
-                        }
+                        Icon(Icons.Default.PhoneAndroid, null, tint = Blue, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text("دستگاه نزدیک ShareBox", color = Muted, fontSize = 11.sp)
+                            Text(device.deviceName.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(if (device.status == WifiP2pDevice.AVAILABLE) "آماده اتصال" else "دستگاه نزدیک ShareBox", color = Muted, fontSize = 11.sp)
                         }
                         Text("انتخاب", color = Blue, fontWeight = FontWeight.Bold)
                     }
@@ -2040,7 +1837,8 @@ private fun SendSelectionPage(
 }
 
 @Composable
-private fun SettingsPage(modifier: Modifier, status: String, versionName: String, languageLabel: String, onLanguage: () -> Unit, profileName: String, avatar: String, avatarOptions: List<String>, selectedAvatar: Int, onAvatar: (Int) -> Unit, onHelp: () -> Unit) {
+private fun SettingsPage(modifier: Modifier, status: String, languageLabel: String, onLanguage: () -> Unit, profileName: String, profiles: List<String>, onProfile: (String) -> Unit, onHelp: () -> Unit) {
+    var profileExpanded by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize().padding(20.dp)) {
         Text("تنظیمات ShareBox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
@@ -2054,28 +1852,16 @@ private fun SettingsPage(modifier: Modifier, status: String, versionName: String
         Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("تصویر پروفایل گوشی", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("نام گوشی همان نام واقعی دستگاه است و تغییر نمی‌کند.", color = Muted, fontSize = 11.sp)
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
-                    Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF28243B)), contentAlignment = Alignment.Center) {
-                        Text(avatar, fontSize = 25.sp)
+                Text("پروفایل گوشی", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("نام نمایشی گوشی برای اتصال و QR", color = Muted, fontSize = 11.sp)
+                Box {
+                    TextButton(onClick = { profileExpanded = true }) {
+                        Text(profileName, color = Blue)
+                        Icon(Icons.Default.ArrowDropDown, null, tint = Blue)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Text(profileName, color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
-                Text("انتخاب آواتار", color = Muted, fontSize = 11.sp)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    avatarOptions.chunked(6).forEachIndexed { rowIndex, rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowItems.forEachIndexed { columnIndex, item ->
-                                val index = rowIndex * 6 + columnIndex
-                                Box(Modifier.size(42.dp).clip(CircleShape)
-                                    .background(if (selectedAvatar == index) Purple.copy(alpha = 0.35f) else Color(0xFF28243B))
-                                    .border(if (selectedAvatar == index) 2.dp else 1.dp, if (selectedAvatar == index) Blue else Color(0xFF49445B), CircleShape)
-                                    .clickable { onAvatar(index) }, contentAlignment = Alignment.Center) {
-                                    Text(item, fontSize = 23.sp)
-                                }
-                            }
+                    DropdownMenu(expanded = profileExpanded, onDismissRequest = { profileExpanded = false }) {
+                        profiles.forEach { option ->
+                            DropdownMenuItem(text = { Text(option) }, onClick = { onProfile(option); profileExpanded = false })
                         }
                     }
                 }
@@ -2092,13 +1878,6 @@ private fun SettingsPage(modifier: Modifier, status: String, versionName: String
                     Spacer(Modifier.width(6.dp))
                     Icon(Icons.Default.ChevronRight, null, tint = Muted)
                 }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("نسخه برنامه", color = Color.White, modifier = Modifier.weight(1f))
-                Text(versionName, color = Blue, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -2343,22 +2122,16 @@ private fun ReceivedFilesPage(modifier: Modifier, context: Context) {
             }
             files = found
             val dir = File(context.filesDir, "resumable-transfers")
-            val pendingIds = linkedSetOf<String>()
-            dir.listFiles { f -> f.isFile && (f.name.endsWith(".part") || f.name.endsWith(".meta")) }?.forEach { file ->
-                pendingIds.add(file.name.removeSuffix(".part").removeSuffix(".meta"))
-            }
-            pending = pendingIds.map { id ->
-                val part = File(dir, "$id.part")
+            pending = dir.listFiles { f -> f.isFile && f.name.endsWith(".part") }?.mapNotNull { part ->
+                val id = part.name.removeSuffix(".part")
                 val meta = File(dir, "$id.meta")
                 if (!meta.exists()) PendingTransfer(id, "انتقال قدیمی", part.length(), -1L)
                 else try {
                     val props = java.util.Properties()
                     meta.inputStream().use { props.load(it) }
-                    val destinationUri = props.getProperty("destinationUri")
-                    val received = if (!destinationUri.isNullOrBlank()) pendingMediaStoreSize(context, destinationUri) else part.length()
-                    PendingTransfer(id, props.getProperty("name", "فایل نیمه‌تمام"), received, props.getProperty("size", "-1").toLongOrNull() ?: -1L)
+                    PendingTransfer(id, props.getProperty("name", "فایل نیمه‌تمام"), part.length(), props.getProperty("size", "-1").toLongOrNull() ?: -1L)
                 } catch (_: Exception) { PendingTransfer(id, "انتقال بازیابی‌نشده", part.length(), -1L) }
-            }.sortedByDescending { it.received }
+            }?.sortedByDescending { it.received } ?: emptyList()
             message = "${found.size} فایل کامل و ${pending.size} انتقال نیمه‌تمام پیدا شد. برای ادامه، فرستنده باید همان فایل را دوباره ارسال کند."
         } catch (e: Exception) { message = "خواندن فهرست فایل‌ها ممکن نشد: ${e.message ?: "خطا"}" }
     }
@@ -2387,13 +2160,8 @@ private fun ReceivedFilesPage(modifier: Modifier, context: Context) {
                             }
                             IconButton(onClick = {
                                 val dir = File(context.filesDir, "resumable-transfers")
-                                val meta = File(dir, "${item.id}.meta")
-                                if (meta.exists()) try {
-                                    val props = java.util.Properties().apply { meta.inputStream().use { load(it) } }
-                                    props.getProperty("destinationUri")?.let { context.contentResolver.delete(Uri.parse(it), null, null) }
-                                } catch (_: Exception) {}
                                 File(dir, "${item.id}.part").delete()
-                                meta.delete()
+                                File(dir, "${item.id}.meta").delete()
                                 refresh()
                             }) { Icon(Icons.Default.DeleteOutline, "حذف انتقال نیمه‌تمام", tint = Color(0xFFFF7188)) }
                         }
@@ -2872,182 +2640,6 @@ private fun updateDigestFromStream(input: InputStream, count: Long, digest: Mess
     }
 }
 
-private data class ReceiveTarget(
-    val output: FileOutputStream,
-    val partialFile: File?,
-    val destinationUri: Uri?,
-    val metadataFile: File,
-    val directToMediaStore: Boolean,
-    val startPosition: Long
-) {
-    fun close() {
-        try { output.close() } catch (_: Exception) {}
-    }
-}
-
-private fun saveReceiveMetadata(file: File, properties: java.util.Properties) {
-    file.outputStream().use { properties.store(it, "ShareBox resumable transfer") }
-}
-
-private fun pendingMediaStoreCollection(name: String): Pair<Uri, String> {
-    val lower = name.lowercase(Locale.ROOT)
-    val image = lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".heic")
-    val video = lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".3gp") || lower.endsWith(".mov")
-    val mime = when {
-        image -> when { lower.endsWith(".png") -> "image/png"; lower.endsWith(".webp") -> "image/webp"; lower.endsWith(".gif") -> "image/gif"; lower.endsWith(".heic") -> "image/heic"; else -> "image/jpeg" }
-        video -> when { lower.endsWith(".mkv") -> "video/x-matroska"; lower.endsWith(".webm") -> "video/webm"; lower.endsWith(".3gp") -> "video/3gpp"; lower.endsWith(".mov") -> "video/quicktime"; else -> "video/mp4" }
-        lower.endsWith(".apk") -> "application/vnd.android.package-archive"
-        else -> "application/octet-stream"
-    }
-    val collection = when {
-        image -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
-    }
-    return collection to mime
-}
-
-private fun createPendingMediaStoreItem(context: Context, name: String): Uri {
-    val (collection, mime) = pendingMediaStoreCollection(name)
-    val lower = name.lowercase(Locale.ROOT)
-    val image = mime.startsWith("image/")
-    val video = mime.startsWith("video/")
-    val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-        put(MediaStore.MediaColumns.MIME_TYPE, mime)
-        put(MediaStore.MediaColumns.IS_PENDING, 1)
-        if (image) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ShareBox")
-        else if (video) put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/ShareBox")
-        else put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/ShareBox")
-    }
-    return context.contentResolver.insert(collection, values)
-        ?: throw IllegalStateException("ساخت فایل موقت در حافظهٔ عمومی ممکن نشد")
-}
-
-private fun openLegacyReceiveTarget(partial: File, metadata: File, properties: java.util.Properties, name: String, size: Long): ReceiveTarget {
-    if (partial.exists() && (partial.length() > size || (partial.length() != size && partial.length() % TRANSFER_CHUNK_SIZE != 0L))) partial.delete()
-    if (!partial.exists()) partial.createNewFile()
-    properties.setProperty("name", name)
-    properties.setProperty("size", size.toString())
-    properties.remove("destinationUri")
-    saveReceiveMetadata(metadata, properties)
-    val position = partial.length()
-    return ReceiveTarget(FileOutputStream(partial, true), partial, null, metadata, false, position)
-}
-
-private fun openReceiveTarget(context: Context, transferDir: File, transferId: String, name: String, size: Long): ReceiveTarget {
-    val partial = File(transferDir, "$transferId.part")
-    val metadata = File(transferDir, "$transferId.meta")
-    val properties = java.util.Properties().apply {
-        if (metadata.exists()) try { metadata.inputStream().use { load(it) } } catch (_: Exception) {}
-    }
-    val storedName = properties.getProperty("name")
-    val storedSize = properties.getProperty("size")?.toLongOrNull()
-    var storedUriText = properties.getProperty("destinationUri")
-    if (storedName != null && (storedName != name || storedSize != size)) {
-        storedUriText?.let { text -> try { context.contentResolver.delete(Uri.parse(text), null, null) } catch (_: Exception) {} }
-        storedUriText = null
-        partial.delete()
-        metadata.delete()
-        properties.clear()
-    }
-
-    // Preserve resumability for partial files created by pre-2.39 releases. New
-    // transfers on Android 10+ are written directly into a hidden MediaStore row.
-    val useDirect = Build.VERSION.SDK_INT >= 29 && !(partial.exists() && storedUriText.isNullOrBlank())
-    if (useDirect) {
-        var uri = storedUriText?.let { try { Uri.parse(it) } catch (_: Exception) { null } }
-        var createdNow = false
-        if (uri == null) {
-            uri = try { createPendingMediaStoreItem(context, name) } catch (e: Exception) {
-                val reserveBytes = 64L * 1024 * 1024
-                if (context.filesDir.usableSpace < size + reserveBytes) {
-                    throw IllegalStateException("ساخت مقصد مستقیم ممکن نشد و فضای موقت خصوصی کافی نیست.", e)
-                }
-                return openLegacyReceiveTarget(partial, metadata, properties, name, size)
-            }
-            createdNow = true
-        }
-        val destinationUri = requireNotNull(uri)
-        // Persist the content URI before opening/writing so a process death at this
-        // point still leaves a discoverable resumable destination.
-        properties.setProperty("name", name)
-        properties.setProperty("size", size.toString())
-        properties.setProperty("destinationUri", destinationUri.toString())
-        try {
-            saveReceiveMetadata(metadata, properties)
-            val pfd = context.contentResolver.openFileDescriptor(destinationUri, "rw")
-                ?: throw IllegalStateException("فایل موقت قابل بازشدن برای ادامهٔ انتقال نیست")
-            try {
-                val output = ParcelFileDescriptor.AutoCloseOutputStream(pfd)
-                val channel = output.channel
-                var position = channel.size()
-                if (position > size || (position != size && position % TRANSFER_CHUNK_SIZE != 0L)) {
-                    channel.truncate(0L)
-                    position = 0L
-                }
-                channel.position(position)
-                properties.setProperty("name", name)
-                properties.setProperty("size", size.toString())
-                properties.setProperty("destinationUri", destinationUri.toString())
-                properties.remove("sha256")
-                saveReceiveMetadata(metadata, properties)
-                return ReceiveTarget(output, null, destinationUri, metadata, true, position)
-            } catch (e: Exception) {
-                try { pfd.close() } catch (_: Exception) {}
-                throw e
-            }
-        } catch (e: Exception) {
-            if (createdNow) {
-                try { context.contentResolver.delete(destinationUri, null, null) } catch (_: Exception) {}
-                metadata.delete()
-                val reserveBytes = 64L * 1024 * 1024
-                if (context.filesDir.usableSpace < size + reserveBytes) {
-                    throw IllegalStateException("این گوشی نوشتن مستقیم در مقصد عمومی را پشتیبانی نکرد و فضای موقت خصوصی هم کافی نیست.", e)
-                }
-                properties.clear()
-                return openLegacyReceiveTarget(partial, metadata, properties, name, size)
-            }
-            throw IllegalStateException("بازکردن مقصد مستقیم ذخیره‌سازی ناموفق بود؛ اطلاعات ادامهٔ انتقال حفظ شده است: ${e.message ?: "خطای ذخیره‌سازی"}", e)
-        }
-    }
-
-    return openLegacyReceiveTarget(partial, metadata, properties, name, size)
-}
-
-private fun sha256Uri(context: Context, uri: Uri): ByteArray {
-    val digest = MessageDigest.getInstance("SHA-256")
-    context.contentResolver.openInputStream(uri).use { input ->
-        requireNotNull(input) { "خواندن فایل موقت برای بررسی صحت ممکن نشد" }
-        val buffer = ByteArray(1024 * 1024)
-        while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            if (n > 0) digest.update(buffer, 0, n)
-        }
-    }
-    return digest.digest()
-}
-
-private fun publishPendingMediaStoreItem(context: Context, uri: Uri): Boolean {
-    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-    if (context.contentResolver.update(uri, done, null, null) > 0) return true
-    // Make finalization idempotent if Android killed the process after publishing
-    // the row but before the tiny private metadata file was removed.
-    return try {
-        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_PENDING), null, null, null)?.use { cursor ->
-            cursor.moveToFirst() && cursor.getInt(0) == 0
-        } ?: false
-    } catch (_: Exception) { false }
-}
-
-private fun pendingMediaStoreSize(context: Context, uriText: String): Long {
-    return try {
-        val uri = Uri.parse(uriText)
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0L) } ?: 0L
-    } catch (_: Exception) { 0L }
-}
-
 private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: String, onProgress: (Float, String, Long, Long) -> Unit): List<String> = withContext(Dispatchers.IO) {
     // Protocol v2 receives the whole-file hash after the encrypted payload stream.
     socket.soTimeout = 300000
@@ -3090,33 +2682,30 @@ private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: 
         val name = rawName.replace(Regex("[\\u0000-\\u001F]"), "_").ifBlank { "ShareBox-file" }
         val size = input.readLong()
         if (size < 0L || size > MAX_TRANSFER_FILE_SIZE) throw IllegalArgumentException("اندازه فایل نامعتبر است")
+        // The current resumable flow temporarily keeps a private partial copy and then
+        // copies it into shared storage. Fail early with a clear message instead of
+        // appearing to wait until the device runs out of space mid-transfer.
         val reserveBytes = 64L * 1024 * 1024
-        val sharedFree = Environment.getExternalStorageDirectory().usableSpace
         val privateFree = context.filesDir.usableSpace
-        val existingPartial = File(transferDir, "$transferId.part")
-        val existingMetadata = File(transferDir, "$transferId.meta")
-        val hasLegacyPartial = existingPartial.exists() && try {
-            val old = java.util.Properties().apply { if (existingMetadata.exists()) existingMetadata.inputStream().use { load(it) } }
-            old.getProperty("destinationUri").isNullOrBlank()
-        } catch (_: Exception) { true }
-        val directStorage = Build.VERSION.SDK_INT >= 29 && !hasLegacyPartial
-        val existingProperties = java.util.Properties().apply {
-            if (existingMetadata.exists()) try { existingMetadata.inputStream().use { load(it) } } catch (_: Exception) {}
+        val sharedFree = Environment.getExternalStorageDirectory().usableSpace
+        if (privateFree < size + reserveBytes || sharedFree < size + reserveBytes) {
+            throw IllegalStateException("فضای ذخیره‌سازی کافی نیست. برای دریافت این فایل، حداقل ${(size + reserveBytes) / (1024 * 1024)} مگابایت فضای خالی لازم است.")
         }
-        val alreadyReceived = if (directStorage) {
-            existingProperties.getProperty("destinationUri")?.let { pendingMediaStoreSize(context, it) } ?: 0L
-        } else existingPartial.length()
-        val sharedRequired = if (directStorage) (size - alreadyReceived).coerceAtLeast(0L) + reserveBytes else size + reserveBytes
-        val privateRequired = if (directStorage) 0L else size + reserveBytes
-        if (sharedFree < sharedRequired || (privateRequired > 0L && privateFree < privateRequired)) {
-            throw IllegalStateException("فضای ذخیره‌سازی کافی نیست. برای ادامهٔ دریافت، فضای خالی مقصد را بررسی کن؛ حداقل ${(maxOf(sharedRequired, privateRequired)) / (1024 * 1024)} مگابایت فضای لازم است.")
+        val partial = File(transferDir, "$transferId.part")
+        val metadata = File(transferDir, "$transferId.meta")
+        if (partial.exists() && (partial.length() > size || (partial.length() != size && partial.length() % TRANSFER_CHUNK_SIZE != 0L))) partial.delete()
+        if (!partial.exists()) partial.createNewFile()
+        // Keep enough metadata to show recoverable transfers after the app is restarted.
+        val properties = java.util.Properties().apply {
+            setProperty("name", name)
+            setProperty("size", size.toString())
         }
-        val target = openReceiveTarget(context, transferDir, transferId, name, size)
-        var position = target.startPosition
+        metadata.outputStream().use { properties.store(it, "ShareBox resumable transfer") }
+        var position = partial.length()
         out.writeLong(position)
         out.flush()
 
-        try {
+        FileOutputStream(partial, true).use { fileOut ->
             while (true) {
                 val chunkOffset = input.readLong()
                 if (chunkOffset == -1L) break
@@ -3137,85 +2726,69 @@ private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: 
                 }
                 val plain = cipher.doFinal(encrypted)
                 if (plain.size != plainLength) throw SecurityException("اعتبار قطعه تأیید نشد")
-                target.output.write(plain)
-                target.output.flush()
+                fileOut.write(plain)
+                fileOut.flush()
                 position += plainLength
                 out.writeLong(position)
                 out.flush()
                 onProgress((index + if (size == 0L) 1f else position.toFloat() / size) / count, "دریافت امن فایل ${index + 1} از $count: $name", position, size)
             }
-        } finally {
-            target.close()
         }
 
         val expectedHash = ByteArray(32)
         input.readFully(expectedHash)
-        val complete = position == size && (target.directToMediaStore || target.partialFile?.length() == size)
-        var finalized = false
+        val complete = position == size && partial.length() == size
+        if (complete && !MessageDigest.isEqual(sha256File(partial), expectedHash)) {
+            partial.delete()
+            throw SecurityException("بررسی صحت فایل ناموفق بود؛ انتقال را دوباره آغاز کن")
+        }
         if (complete) {
-            val actualHash = if (target.directToMediaStore) {
-                sha256Uri(context, requireNotNull(target.destinationUri))
-            } else {
-                sha256File(requireNotNull(target.partialFile))
-            }
-            if (!MessageDigest.isEqual(actualHash, expectedHash)) {
-                target.partialFile?.delete()
-                target.destinationUri?.let { try { context.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
-                target.metadataFile.delete()
-                throw SecurityException("بررسی صحت فایل ناموفق بود؛ انتقال را دوباره آغاز کن")
-            }
             val properties = java.util.Properties().apply {
-                if (target.metadataFile.exists()) target.metadataFile.inputStream().use { load(it) }
+                if (metadata.exists()) metadata.inputStream().use { load(it) }
                 setProperty("sha256", expectedHash.joinToString("") { "%02x".format(it) })
             }
-            saveReceiveMetadata(target.metadataFile, properties)
-            if (target.directToMediaStore) {
-                finalized = publishPendingMediaStoreItem(context, requireNotNull(target.destinationUri))
-                if (finalized) {
-                    target.metadataFile.delete()
-                    names.add(name)
+            metadata.outputStream().use { properties.store(it, "ShareBox verified transfer") }
+        }
+        var finalized = false
+        if (complete) {
+            val lowerName = name.lowercase(Locale.ROOT)
+            val imageFile = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") || lowerName.endsWith(".gif") || lowerName.endsWith(".heic")
+            val videoFile = lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") || lowerName.endsWith(".webm") || lowerName.endsWith(".3gp") || lowerName.endsWith(".mov")
+            val mime = when {
+                imageFile -> when { lowerName.endsWith(".png") -> "image/png"; lowerName.endsWith(".webp") -> "image/webp"; lowerName.endsWith(".gif") -> "image/gif"; lowerName.endsWith(".heic") -> "image/heic"; else -> "image/jpeg" }
+                videoFile -> when { lowerName.endsWith(".mkv") -> "video/x-matroska"; lowerName.endsWith(".webm") -> "video/webm"; lowerName.endsWith(".3gp") -> "video/3gpp"; lowerName.endsWith(".mov") -> "video/quicktime"; else -> "video/mp4" }
+                lowerName.endsWith(".apk") -> "application/vnd.android.package-archive"
+                else -> "application/octet-stream"
+            }
+            val collection = if (Build.VERSION.SDK_INT >= 29 && imageFile) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (Build.VERSION.SDK_INT >= 29 && videoFile) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    if (imageFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ShareBox")
+                    else if (videoFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/ShareBox")
                 }
-            } else {
-                val partial = requireNotNull(target.partialFile)
-                val lowerName = name.lowercase(Locale.ROOT)
-                val imageFile = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") || lowerName.endsWith(".gif") || lowerName.endsWith(".heic")
-                val videoFile = lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") || lowerName.endsWith(".webm") || lowerName.endsWith(".3gp") || lowerName.endsWith(".mov")
-                val mime = when {
-                    imageFile -> when { lowerName.endsWith(".png") -> "image/png"; lowerName.endsWith(".webp") -> "image/webp"; lowerName.endsWith(".gif") -> "image/gif"; lowerName.endsWith(".heic") -> "image/heic"; else -> "image/jpeg" }
-                    videoFile -> when { lowerName.endsWith(".mkv") -> "video/x-matroska"; lowerName.endsWith(".webm") -> "video/webm"; lowerName.endsWith(".3gp") -> "video/3gpp"; lowerName.endsWith(".mov") -> "video/quicktime"; else -> "video/mp4" }
-                    lowerName.endsWith(".apk") -> "application/vnd.android.package-archive"
-                    else -> "application/octet-stream"
-                }
-                val collection = if (Build.VERSION.SDK_INT >= 29 && imageFile) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (Build.VERSION.SDK_INT >= 29 && videoFile) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            }
+            val uri = context.contentResolver.insert(collection, values)
+            if (uri != null) {
+                try {
+                    context.contentResolver.openOutputStream(uri, "w").use { output ->
+                        requireNotNull(output)
+                        FileInputStream(partial).use { it.copyTo(output, 1024 * 1024) }
+                        output.flush()
+                    }
                     if (Build.VERSION.SDK_INT >= 29) {
-                        put(MediaStore.MediaColumns.IS_PENDING, 1)
-                        if (imageFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ShareBox")
-                        else if (videoFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/ShareBox")
+                        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                        context.contentResolver.update(uri, done, null, null)
                     }
-                }
-                val uri = context.contentResolver.insert(collection, values)
-                if (uri != null) {
-                    try {
-                        context.contentResolver.openOutputStream(uri, "w").use { output ->
-                            requireNotNull(output)
-                            FileInputStream(partial).use { it.copyTo(output, 1024 * 1024) }
-                            output.flush()
-                        }
-                        if (Build.VERSION.SDK_INT >= 29) {
-                            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-                            context.contentResolver.update(uri, done, null, null)
-                        }
-                        partial.delete()
-                        target.metadataFile.delete()
-                        finalized = true
-                        names.add(name)
-                    } catch (e: Exception) {
-                        context.contentResolver.delete(uri, null, null)
-                        throw e
-                    }
+                    partial.delete()
+                    metadata.delete()
+                    finalized = true
+                    names.add(name)
+                } catch (e: Exception) {
+                    context.contentResolver.delete(uri, null, null)
+                    throw e
                 }
             }
         }
@@ -3290,33 +2863,30 @@ private suspend fun receiveBatchAsClient(
         val name = rawName.replace(Regex("[\\u0000-\\u001F]"), "_").ifBlank { "ShareBox-file" }
         val size = input.readLong()
         if (size < 0L || size > MAX_TRANSFER_FILE_SIZE) throw IllegalArgumentException("اندازه فایل نامعتبر است")
+        // The current resumable flow temporarily keeps a private partial copy and then
+        // copies it into shared storage. Fail early with a clear message instead of
+        // appearing to wait until the device runs out of space mid-transfer.
         val reserveBytes = 64L * 1024 * 1024
-        val sharedFree = Environment.getExternalStorageDirectory().usableSpace
         val privateFree = context.filesDir.usableSpace
-        val existingPartial = File(transferDir, "$transferId.part")
-        val existingMetadata = File(transferDir, "$transferId.meta")
-        val hasLegacyPartial = existingPartial.exists() && try {
-            val old = java.util.Properties().apply { if (existingMetadata.exists()) existingMetadata.inputStream().use { load(it) } }
-            old.getProperty("destinationUri").isNullOrBlank()
-        } catch (_: Exception) { true }
-        val directStorage = Build.VERSION.SDK_INT >= 29 && !hasLegacyPartial
-        val existingProperties = java.util.Properties().apply {
-            if (existingMetadata.exists()) try { existingMetadata.inputStream().use { load(it) } } catch (_: Exception) {}
+        val sharedFree = Environment.getExternalStorageDirectory().usableSpace
+        if (privateFree < size + reserveBytes || sharedFree < size + reserveBytes) {
+            throw IllegalStateException("فضای ذخیره‌سازی کافی نیست. برای دریافت این فایل، حداقل ${(size + reserveBytes) / (1024 * 1024)} مگابایت فضای خالی لازم است.")
         }
-        val alreadyReceived = if (directStorage) {
-            existingProperties.getProperty("destinationUri")?.let { pendingMediaStoreSize(context, it) } ?: 0L
-        } else existingPartial.length()
-        val sharedRequired = if (directStorage) (size - alreadyReceived).coerceAtLeast(0L) + reserveBytes else size + reserveBytes
-        val privateRequired = if (directStorage) 0L else size + reserveBytes
-        if (sharedFree < sharedRequired || (privateRequired > 0L && privateFree < privateRequired)) {
-            throw IllegalStateException("فضای ذخیره‌سازی کافی نیست. برای ادامهٔ دریافت، فضای خالی مقصد را بررسی کن؛ حداقل ${(maxOf(sharedRequired, privateRequired)) / (1024 * 1024)} مگابایت فضای لازم است.")
+        val partial = File(transferDir, "$transferId.part")
+        val metadata = File(transferDir, "$transferId.meta")
+        if (partial.exists() && (partial.length() > size || (partial.length() != size && partial.length() % TRANSFER_CHUNK_SIZE != 0L))) partial.delete()
+        if (!partial.exists()) partial.createNewFile()
+        // Keep enough metadata to show recoverable transfers after the app is restarted.
+        val properties = java.util.Properties().apply {
+            setProperty("name", name)
+            setProperty("size", size.toString())
         }
-        val target = openReceiveTarget(context, transferDir, transferId, name, size)
-        var position = target.startPosition
+        metadata.outputStream().use { properties.store(it, "ShareBox resumable transfer") }
+        var position = partial.length()
         out.writeLong(position)
         out.flush()
 
-        try {
+        FileOutputStream(partial, true).use { fileOut ->
             while (true) {
                 val chunkOffset = input.readLong()
                 if (chunkOffset == -1L) break
@@ -3337,85 +2907,69 @@ private suspend fun receiveBatchAsClient(
                 }
                 val plain = cipher.doFinal(encrypted)
                 if (plain.size != plainLength) throw SecurityException("اعتبار قطعه تأیید نشد")
-                target.output.write(plain)
-                target.output.flush()
+                fileOut.write(plain)
+                fileOut.flush()
                 position += plainLength
                 out.writeLong(position)
                 out.flush()
                 onProgress((index + if (size == 0L) 1f else position.toFloat() / size) / count, "دریافت امن فایل ${index + 1} از $count: $name", position, size)
             }
-        } finally {
-            target.close()
         }
 
         val expectedHash = ByteArray(32)
         input.readFully(expectedHash)
-        val complete = position == size && (target.directToMediaStore || target.partialFile?.length() == size)
-        var finalized = false
+        val complete = position == size && partial.length() == size
+        if (complete && !MessageDigest.isEqual(sha256File(partial), expectedHash)) {
+            partial.delete()
+            throw SecurityException("بررسی صحت فایل ناموفق بود؛ انتقال را دوباره آغاز کن")
+        }
         if (complete) {
-            val actualHash = if (target.directToMediaStore) {
-                sha256Uri(context, requireNotNull(target.destinationUri))
-            } else {
-                sha256File(requireNotNull(target.partialFile))
-            }
-            if (!MessageDigest.isEqual(actualHash, expectedHash)) {
-                target.partialFile?.delete()
-                target.destinationUri?.let { try { context.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
-                target.metadataFile.delete()
-                throw SecurityException("بررسی صحت فایل ناموفق بود؛ انتقال را دوباره آغاز کن")
-            }
             val properties = java.util.Properties().apply {
-                if (target.metadataFile.exists()) target.metadataFile.inputStream().use { load(it) }
+                if (metadata.exists()) metadata.inputStream().use { load(it) }
                 setProperty("sha256", expectedHash.joinToString("") { "%02x".format(it) })
             }
-            saveReceiveMetadata(target.metadataFile, properties)
-            if (target.directToMediaStore) {
-                finalized = publishPendingMediaStoreItem(context, requireNotNull(target.destinationUri))
-                if (finalized) {
-                    target.metadataFile.delete()
-                    names.add(name)
+            metadata.outputStream().use { properties.store(it, "ShareBox verified transfer") }
+        }
+        var finalized = false
+        if (complete) {
+            val lowerName = name.lowercase(Locale.ROOT)
+            val imageFile = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") || lowerName.endsWith(".gif") || lowerName.endsWith(".heic")
+            val videoFile = lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") || lowerName.endsWith(".webm") || lowerName.endsWith(".3gp") || lowerName.endsWith(".mov")
+            val mime = when {
+                imageFile -> when { lowerName.endsWith(".png") -> "image/png"; lowerName.endsWith(".webp") -> "image/webp"; lowerName.endsWith(".gif") -> "image/gif"; lowerName.endsWith(".heic") -> "image/heic"; else -> "image/jpeg" }
+                videoFile -> when { lowerName.endsWith(".mkv") -> "video/x-matroska"; lowerName.endsWith(".webm") -> "video/webm"; lowerName.endsWith(".3gp") -> "video/3gpp"; lowerName.endsWith(".mov") -> "video/quicktime"; else -> "video/mp4" }
+                lowerName.endsWith(".apk") -> "application/vnd.android.package-archive"
+                else -> "application/octet-stream"
+            }
+            val collection = if (Build.VERSION.SDK_INT >= 29 && imageFile) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (Build.VERSION.SDK_INT >= 29 && videoFile) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    if (imageFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ShareBox")
+                    else if (videoFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/ShareBox")
                 }
-            } else {
-                val partial = requireNotNull(target.partialFile)
-                val lowerName = name.lowercase(Locale.ROOT)
-                val imageFile = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") || lowerName.endsWith(".gif") || lowerName.endsWith(".heic")
-                val videoFile = lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") || lowerName.endsWith(".webm") || lowerName.endsWith(".3gp") || lowerName.endsWith(".mov")
-                val mime = when {
-                    imageFile -> when { lowerName.endsWith(".png") -> "image/png"; lowerName.endsWith(".webp") -> "image/webp"; lowerName.endsWith(".gif") -> "image/gif"; lowerName.endsWith(".heic") -> "image/heic"; else -> "image/jpeg" }
-                    videoFile -> when { lowerName.endsWith(".mkv") -> "video/x-matroska"; lowerName.endsWith(".webm") -> "video/webm"; lowerName.endsWith(".3gp") -> "video/3gpp"; lowerName.endsWith(".mov") -> "video/quicktime"; else -> "video/mp4" }
-                    lowerName.endsWith(".apk") -> "application/vnd.android.package-archive"
-                    else -> "application/octet-stream"
-                }
-                val collection = if (Build.VERSION.SDK_INT >= 29 && imageFile) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (Build.VERSION.SDK_INT >= 29 && videoFile) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            }
+            val uri = context.contentResolver.insert(collection, values)
+            if (uri != null) {
+                try {
+                    context.contentResolver.openOutputStream(uri, "w").use { output ->
+                        requireNotNull(output)
+                        FileInputStream(partial).use { it.copyTo(output, 1024 * 1024) }
+                        output.flush()
+                    }
                     if (Build.VERSION.SDK_INT >= 29) {
-                        put(MediaStore.MediaColumns.IS_PENDING, 1)
-                        if (imageFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ShareBox")
-                        else if (videoFile) put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/ShareBox")
+                        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                        context.contentResolver.update(uri, done, null, null)
                     }
-                }
-                val uri = context.contentResolver.insert(collection, values)
-                if (uri != null) {
-                    try {
-                        context.contentResolver.openOutputStream(uri, "w").use { output ->
-                            requireNotNull(output)
-                            FileInputStream(partial).use { it.copyTo(output, 1024 * 1024) }
-                            output.flush()
-                        }
-                        if (Build.VERSION.SDK_INT >= 29) {
-                            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-                            context.contentResolver.update(uri, done, null, null)
-                        }
-                        partial.delete()
-                        target.metadataFile.delete()
-                        finalized = true
-                        names.add(name)
-                    } catch (e: Exception) {
-                        context.contentResolver.delete(uri, null, null)
-                        throw e
-                    }
+                    partial.delete()
+                    metadata.delete()
+                    finalized = true
+                    names.add(name)
+                } catch (e: Exception) {
+                    context.contentResolver.delete(uri, null, null)
+                    throw e
                 }
             }
         }

@@ -12,7 +12,6 @@ import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.location.LocationManager
 import android.os.Build
-import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 
@@ -29,17 +28,6 @@ class WifiDirectController(
         onStatus("ارتباط Wi-Fi Direct با سیستم قطع شد؛ دوباره جست‌وجو کن.")
     }
     private var registered = false
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var peerPollCount = 0
-    private var directConnectTimeout: Runnable? = null
-    private val peerPoll = object : Runnable {
-        override fun run() {
-            if (peerPollCount <= 0) return
-            refreshPeers()
-            peerPollCount--
-            if (peerPollCount > 0) mainHandler.postDelayed(this, 1_200L)
-        }
-    }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -49,13 +37,7 @@ class WifiDirectController(
                     onStatus(if (enabled) "Wi-Fi Direct روشن است." else "Wi-Fi Direct خاموش است؛ آن را در تنظیمات گوشی روشن کن.")
                 }
                 WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> refreshPeers()
-                WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> manager.requestConnectionInfo(channel) { info ->
-                    if (info?.groupFormed == true) {
-                        directConnectTimeout?.let(mainHandler::removeCallbacks)
-                        directConnectTimeout = null
-                    }
-                    onConnection(info)
-                }
+                WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> manager.requestConnectionInfo(channel) { info -> onConnection(info) }
             }
         }
     }
@@ -72,13 +54,7 @@ class WifiDirectController(
         registered = true
     }
 
-    private fun stopPeerPolling() {
-        mainHandler.removeCallbacks(peerPoll)
-        peerPollCount = 0
-    }
-
     fun unregister() {
-        stopPeerPolling()
         if (!registered) return
         try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         registered = false
@@ -102,12 +78,6 @@ class WifiDirectController(
         }
         // Do not tear down the current P2P group on every search. Removing a group
         // before each discovery adds latency and can interrupt an in-progress session.
-        // Request the cached list immediately, then poll while Android's asynchronous
-        // peer discovery is running (some OEMs omit PEERS_CHANGED broadcasts).
-        refreshPeers()
-        mainHandler.removeCallbacks(peerPoll)
-        peerPollCount = 24
-        mainHandler.postDelayed(peerPoll, 700L)
         startPeerDiscovery()
     }
 
@@ -118,14 +88,8 @@ class WifiDirectController(
                 refreshPeers()
             }
             override fun onFailure(reason: Int) {
-                if (reason == WifiP2pManager.BUSY) {
-                    // BUSY commonly means discovery is already active. Keep polling the
-                    // peer cache instead of presenting it as a hard failure.
-                    refreshPeers()
-                    onStatus("جست‌وجوی Wi-Fi Direct از قبل فعال است؛ در حال به‌روزرسانی فهرست گوشی‌ها...")
-                    return
-                }
                 val detail = when (reason) {
+                    WifiP2pManager.BUSY -> "سیستم Wi-Fi مشغول است؛ اتصال قبلی را ببند و دوباره جست‌وجو کن."
                     WifiP2pManager.ERROR -> "خطای داخلی Wi-Fi Direct رخ داد."
                     WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی از Wi-Fi Direct پشتیبانی نمی‌کند."
                     else -> "کد خطا: $reason"
@@ -139,68 +103,29 @@ class WifiDirectController(
         if (!hasPermission()) return
         manager.requestPeers(channel) { list ->
             val peers = list.deviceList.toList()
-                .distinctBy { it.deviceAddress.lowercase() }
-                .sortedBy { it.deviceName.lowercase() }
             onPeers(peers)
             if (peers.isNotEmpty()) onStatus("${peers.size} گوشی نزدیک پیدا شد.")
         }
     }
 
-    fun connect(device: WifiP2pDevice) = connectAddress(device.deviceAddress, device.deviceName)
-
-    /**
-     * QR contains the receiver's Wi-Fi Direct device address. Connect to that exact
-     * peer directly instead of requiring a second asynchronous discovery/list match.
-     * If the platform masks the address, MainActivity falls back to peer discovery.
-     */
-    fun connectAddress(address: String, displayName: String, fallbackToDiscovery: (() -> Unit)? = null) {
-        stopPeerPolling()
+    fun connect(device: WifiP2pDevice) {
         if (!hasPermission()) {
             onStatus("مجوز دستگاه‌های نزدیک لازم است.")
-            fallbackToDiscovery?.invoke()
             return
         }
-        if (address.isBlank() || address == "02:00:00:00:00:00") {
-            onStatus("آدرس مستقیم Wi-Fi Direct در دسترس نیست؛ در حال جست‌وجوی گوشی...")
-            fallbackToDiscovery?.invoke()
-            return
-        }
-        directConnectTimeout?.let(mainHandler::removeCallbacks)
+        // The receiver creates the group; prefer the remote peer as group owner.
         val config = WifiP2pConfig().apply {
-            deviceAddress = address
+            deviceAddress = device.deviceAddress
             groupOwnerIntent = 0
         }
         manager.connect(channel, config, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                onStatus("درخواست اتصال QR به ${displayName.ifBlank { "گوشی مقصد" }} ارسال شد؛ در حال مذاکره...")
-                manager.requestConnectionInfo(channel) { info ->
-                    if (info?.groupFormed == true) {
-                        directConnectTimeout?.let(mainHandler::removeCallbacks)
-                        directConnectTimeout = null
-                    }
-                    onConnection(info)
-                }
-                // A successful connect() callback only means the request was queued.
-                // If Android/OEM firmware never completes group negotiation, release
-                // the QR flow and fall back to normal peer discovery instead of hanging.
-                val timeout = Runnable {
-                    manager.requestConnectionInfo(channel) { info ->
-                        if (info?.groupFormed != true) {
-                            onStatus("اتصال مستقیم QR کامل نشد؛ در حال جست‌وجوی گوشی گیرنده...")
-                            fallbackToDiscovery?.invoke()
-                        }
-                        directConnectTimeout = null
-                    }
-                }
-                directConnectTimeout = timeout
-                mainHandler.postDelayed(timeout, 18_000L)
+                onStatus("درخواست اتصال به ${device.deviceName} ارسال شد؛ در حال مذاکره با گوشی مقصد...")
+                // Some Android builds do not deliver the connection broadcast promptly.
+                // Ask for the current state as soon as the connect request is accepted.
+                manager.requestConnectionInfo(channel) { info -> onConnection(info) }
             }
-            override fun onFailure(reason: Int) {
-                directConnectTimeout?.let(mainHandler::removeCallbacks)
-                directConnectTimeout = null
-                onStatus("اتصال مستقیم QR ناموفق بود (کد $reason)؛ فهرست گوشی‌های نزدیک بررسی می‌شود.")
-                fallbackToDiscovery?.invoke()
-            }
+            override fun onFailure(reason: Int) { onStatus("اتصال Wi-Fi Direct ناموفق بود (کد $reason).") }
         })
     }
 
