@@ -20,6 +20,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.os.Build
+import android.os.Environment
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -2278,7 +2279,9 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
             }
         }
         val connectedSocket = socket ?: throw (lastConnectError ?: java.net.ConnectException("اتصال به گیرنده برقرار نشد"))
-        connectedSocket.soTimeout = 120000
+        connectedSocket.soTimeout = 300000
+        connectedSocket.sendBufferSize = 1024 * 1024
+        connectedSocket.receiveBufferSize = 1024 * 1024
         connectedSocket.tcpNoDelay = true
         connectedSocket.keepAlive = true
         val out = DataOutputStream(connectedSocket.getOutputStream())
@@ -2308,7 +2311,11 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
         }
         if (sizes.any { it < 0L || it > MAX_TRANSFER_FILE_SIZE }) throw IllegalStateException("اندازه یکی از فایل‌ها مشخص نیست یا بیش از حد مجاز است")
         val total = sizes.sum().coerceAtLeast(1L)
-        val contentHashes = files.mapIndexed { index, file -> sha256ContentUri(context, file.uri, sizes[index]) }
+        val contentHashes = files.mapIndexed { index, file ->
+            sha256ContentUri(context, file.uri, sizes[index]) { fileFraction ->
+                onProgress(((index + fileFraction) / files.size.coerceAtLeast(1)) * 0.05f)
+            }
+        }
         var sentAll = 0L
         val chunkRandom = SecureRandom()
 
@@ -2328,7 +2335,7 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
                 throw IllegalStateException("نقطه ادامه انتقال در گوشی مقصد معتبر نیست")
             }
             sentAll += offset
-            onProgress((sentAll.toFloat() / total).coerceIn(0f, 1f))
+            onProgress((0.05f + (sentAll.toFloat() / total).coerceIn(0f, 1f) * 0.95f).coerceIn(0f, 1f))
 
             val stream = context.contentResolver.openInputStream(file.uri)
                 ?: throw IllegalStateException("خواندن ${file.name} ممکن نیست")
@@ -2361,7 +2368,7 @@ private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: S
                     if (acknowledged != position + wanted) throw IllegalStateException("تأیید دریافت قطعه نامعتبر است")
                     position = acknowledged
                     sentAll += wanted
-                    onProgress((sentAll.toFloat() / total).coerceIn(0f, 1f))
+                    onProgress((0.05f + (sentAll.toFloat() / total).coerceIn(0f, 1f) * 0.95f).coerceIn(0f, 1f))
                 }
             }
             out.writeLong(-1L) // end-of-file marker; receiver finalizes the persisted partial file.
@@ -2384,7 +2391,9 @@ private suspend fun sendBatchAsServer(
 ) = withContext(Dispatchers.IO) {
     activeSocket.set(socket)
     try {
-        socket.soTimeout = 120000
+        socket.soTimeout = 300000
+        socket.sendBufferSize = 1024 * 1024
+        socket.receiveBufferSize = 1024 * 1024
         socket.tcpNoDelay = true
         socket.keepAlive = true
         val out = DataOutputStream(socket.getOutputStream())
@@ -2415,7 +2424,11 @@ private suspend fun sendBatchAsServer(
         }
         if (sizes.any { it < 0L || it > MAX_TRANSFER_FILE_SIZE }) throw IllegalStateException("اندازه یکی از فایل‌ها مشخص نیست یا بیش از حد مجاز است")
         val total = sizes.sum().coerceAtLeast(1L)
-        val contentHashes = files.mapIndexed { index, file -> sha256ContentUri(context, file.uri, sizes[index]) }
+        val contentHashes = files.mapIndexed { index, file ->
+            sha256ContentUri(context, file.uri, sizes[index]) { fileFraction ->
+                onProgress(((index + fileFraction) / files.size.coerceAtLeast(1)) * 0.05f)
+            }
+        }
         var sentAll = 0L
         val chunkRandom = SecureRandom()
 
@@ -2435,7 +2448,7 @@ private suspend fun sendBatchAsServer(
                 throw IllegalStateException("نقطه ادامه انتقال در گوشی مقصد معتبر نیست")
             }
             sentAll += offset
-            onProgress((sentAll.toFloat() / total).coerceIn(0f, 1f))
+            onProgress((0.05f + (sentAll.toFloat() / total).coerceIn(0f, 1f) * 0.95f).coerceIn(0f, 1f))
 
             val stream = context.contentResolver.openInputStream(file.uri)
                 ?: throw IllegalStateException("خواندن ${file.name} ممکن نیست")
@@ -2468,7 +2481,7 @@ private suspend fun sendBatchAsServer(
                     if (acknowledged != position + wanted) throw IllegalStateException("تأیید دریافت قطعه نامعتبر است")
                     position = acknowledged
                     sentAll += wanted
-                    onProgress((sentAll.toFloat() / total).coerceIn(0f, 1f))
+                    onProgress((0.05f + (sentAll.toFloat() / total).coerceIn(0f, 1f) * 0.95f).coerceIn(0f, 1f))
                 }
             }
             out.writeLong(-1L) // end-of-file marker; receiver finalizes the persisted partial file.
@@ -2481,18 +2494,24 @@ private suspend fun sendBatchAsServer(
     }
 }
 
-private fun sha256ContentUri(context: Context, uri: Uri, expectedSize: Long): ByteArray {
+private fun sha256ContentUri(context: Context, uri: Uri, expectedSize: Long, onProgress: (Float) -> Unit = {}): ByteArray {
     val digest = MessageDigest.getInstance("SHA-256")
     var read = 0L
     context.contentResolver.openInputStream(uri).use { stream ->
         requireNotNull(stream) { "خواندن فایل برای بررسی صحت ممکن نیست" }
-        val buffer = ByteArray(128 * 1024)
+        // Larger sequential reads reduce ContentResolver and provider overhead on large files.
+        val buffer = ByteArray(1024 * 1024)
+        var lastReported = 0L
         while (true) {
             val n = stream.read(buffer)
             if (n < 0) break
             read += n
             if (read > expectedSize) throw IllegalStateException("اندازه فایل هنگام بررسی تغییر کرد")
             digest.update(buffer, 0, n)
+            if (read - lastReported >= 8L * 1024 * 1024 || read == expectedSize) {
+                onProgress((read.toDouble() / expectedSize.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f))
+                lastReported = read
+            }
         }
     }
     if (read != expectedSize) throw IllegalStateException("فایل هنگام بررسی اندازه تغییر کرده است")
@@ -2525,7 +2544,8 @@ private fun skipInputFully(input: InputStream, count: Long) {
 }
 
 private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: String, onProgress: (Float, String) -> Unit): List<String> = withContext(Dispatchers.IO) {
-    socket.soTimeout = 120000
+    // Large source files are hashed before payload transmission begins.
+    socket.soTimeout = 300000
     socket.tcpNoDelay = true
     socket.keepAlive = true
     val input = DataInputStream(socket.getInputStream())
@@ -2563,6 +2583,15 @@ private suspend fun receiveBatch(context: Context, socket: Socket, expectedPin: 
         val name = rawName.replace(Regex("[\\u0000-\\u001F]"), "_").ifBlank { "ShareBox-file" }
         val size = input.readLong()
         if (size < 0L || size > MAX_TRANSFER_FILE_SIZE) throw IllegalArgumentException("اندازه فایل نامعتبر است")
+        // The current resumable flow temporarily keeps a private partial copy and then
+        // copies it into shared storage. Fail early with a clear message instead of
+        // appearing to wait until the device runs out of space mid-transfer.
+        val reserveBytes = 64L * 1024 * 1024
+        val privateFree = context.filesDir.usableSpace
+        val sharedFree = Environment.getExternalStorageDirectory().usableSpace
+        if (privateFree < size + reserveBytes || sharedFree < size + reserveBytes) {
+            throw IllegalStateException("فضای ذخیره‌سازی کافی نیست. برای دریافت این فایل، حداقل ${(size + reserveBytes) / (1024 * 1024)} مگابایت فضای خالی لازم است.")
+        }
         val expectedHash = ByteArray(32)
         input.readFully(expectedHash)
         val partial = File(transferDir, "$transferId.part")
@@ -2696,7 +2725,7 @@ private suspend fun receiveBatchAsClient(
         }
         val transferSocket = connectedSocket ?: throw (lastConnectError ?: java.net.ConnectException("اتصال به فرستنده برقرار نشد"))
         socket = transferSocket
-        transferSocket.soTimeout = 120000
+        transferSocket.soTimeout = 300000
         transferSocket.tcpNoDelay = true
         transferSocket.keepAlive = true
         val input = DataInputStream(transferSocket.getInputStream())
@@ -2728,6 +2757,15 @@ private suspend fun receiveBatchAsClient(
         val name = rawName.replace(Regex("[\\u0000-\\u001F]"), "_").ifBlank { "ShareBox-file" }
         val size = input.readLong()
         if (size < 0L || size > MAX_TRANSFER_FILE_SIZE) throw IllegalArgumentException("اندازه فایل نامعتبر است")
+        // The current resumable flow temporarily keeps a private partial copy and then
+        // copies it into shared storage. Fail early with a clear message instead of
+        // appearing to wait until the device runs out of space mid-transfer.
+        val reserveBytes = 64L * 1024 * 1024
+        val privateFree = context.filesDir.usableSpace
+        val sharedFree = Environment.getExternalStorageDirectory().usableSpace
+        if (privateFree < size + reserveBytes || sharedFree < size + reserveBytes) {
+            throw IllegalStateException("فضای ذخیره‌سازی کافی نیست. برای دریافت این فایل، حداقل ${(size + reserveBytes) / (1024 * 1024)} مگابایت فضای خالی لازم است.")
+        }
         val expectedHash = ByteArray(32)
         input.readFully(expectedHash)
         val partial = File(transferDir, "$transferId.part")

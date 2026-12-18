@@ -75,11 +75,9 @@ class WifiDirectController(
                 return
             }
         }
-        // Clear a stale P2P group left by a previous attempt before starting discovery.
-        manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() = startPeerDiscovery()
-            override fun onFailure(reason: Int) = startPeerDiscovery()
-        })
+        // Do not tear down the current P2P group on every search. Removing a group
+        // before each discovery adds latency and can interrupt an in-progress session.
+        startPeerDiscovery()
     }
 
     private fun startPeerDiscovery() {
@@ -90,7 +88,7 @@ class WifiDirectController(
             }
             override fun onFailure(reason: Int) {
                 val detail = when (reason) {
-                    WifiP2pManager.BUSY -> "سیستم Wi-Fi مشغول است؛ چند ثانیه صبر کن و دوباره جست‌وجو کن."
+                    WifiP2pManager.BUSY -> "سیستم Wi-Fi مشغول است؛ اتصال قبلی را ببند و دوباره جست‌وجو کن."
                     WifiP2pManager.ERROR -> "خطای داخلی Wi-Fi Direct رخ داد."
                     WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی از Wi-Fi Direct پشتیبانی نمی‌کند."
                     else -> "کد خطا: $reason"
@@ -120,7 +118,12 @@ class WifiDirectController(
             groupOwnerIntent = 0
         }
         manager.connect(channel, config, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { onStatus("درخواست اتصال به ${device.deviceName} ارسال شد؛ تأیید گوشی مقابل را انجام بده.") }
+            override fun onSuccess() {
+                onStatus("درخواست اتصال به ${device.deviceName} ارسال شد؛ در حال مذاکره با گوشی مقصد...")
+                // Some Android builds do not deliver the connection broadcast promptly.
+                // Ask for the current state as soon as the connect request is accepted.
+                manager.requestConnectionInfo(channel) { info -> onConnection(info) }
+            }
             override fun onFailure(reason: Int) { onStatus("اتصال Wi-Fi Direct ناموفق بود (کد $reason).") }
         })
     }

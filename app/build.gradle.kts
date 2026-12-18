@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "2.27-connection-transfer-fix"
+        versionCode = 29
+        versionName = "2.29-transfer-performance"
     }
     buildFeatures { compose = true }
     compileOptions {
