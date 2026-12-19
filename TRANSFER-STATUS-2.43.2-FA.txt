@@ -1,0 +1,12 @@
+ShareBox 2.43.2 - UI correction
+
+Changes in this source archive:
+- Connection selection page now presents only two visible choices: QR connection first, nearby-phone transfer below it.
+- Removed the hotspot option from that connection selection page. Existing hotspot implementation and related source files were not deleted.
+- Restored the user's JAVADI transparent logo image in the Settings footer, above the spaced J A V A D I signature.
+- Version code 48; version name 2.43.2-shareit-layout-javadi-logo.
+
+Verification:
+- Source archive integrity can be checked with unzip -t.
+- No Android Gradle build or real two-phone transfer test was performed in this environment.
+- This is a source ZIP, not an installable APK.

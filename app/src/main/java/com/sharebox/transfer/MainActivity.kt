@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1524,11 +1525,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 6 -> ConnectionOptionsPage(
                     Modifier.padding(padding),
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
-                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; tab = 13; startNearbyDiscovery() },
-                    onHotspot = {
-                        hotspotSsid = ""; hotspotPassword = ""; hotspotStarting = false
-                        startReceiverHost(useWifiDirect = false)
-                    }
+                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; tab = 13; startNearbyDiscovery() }
                 )
                 17 -> HotspotReceiverPage(
                     Modifier.padding(padding), hotspotSsid, hotspotPassword, senderQrPin,
@@ -1996,27 +1993,57 @@ private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin
 }
 
 @Composable
-private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFindPhone: () -> Unit, onHotspot: () -> Unit) {
-    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text("اتصال دستگاه‌ها", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("QR فقط برای Wi-Fi Direct است؛ بخش گوشی‌های نزدیک از Google Nearby استفاده می‌کند. به مودم مشترک نیاز نیست.", color = Muted, fontSize = 13.sp)
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Default.QrCodeScanner, null, tint = Purple, modifier = Modifier.size(42.dp))
-                Text("اسکن QR", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text("QR گوشی دریافت‌کننده را با این گوشی اسکن کن.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
-                Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Purple), shape = RoundedCornerShape(15.dp)) {
-                    Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("اسکن کد QR")
+private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFindPhone: () -> Unit) {
+    Column(
+        modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("انتقال فایل", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("یکی از دو روش زیر را برای اتصال گوشی‌ها انتخاب کن.", color = Muted, fontSize = 13.sp)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, Purple.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                Icon(Icons.Default.QrCodeScanner, null, tint = Purple, modifier = Modifier.size(46.dp))
+                Text("اتصال با QR کد", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("کد QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Button(
+                    onClick = onScanQr,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Purple),
+                    shape = RoundedCornerShape(15.dp)
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("اسکن QR کد")
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
-        Text("یا اگر نمی‌خواهی QR اسکن کنی:", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-        OutlinedButton(onClick = onFindPhone, modifier = Modifier.fillMaxWidth().height(54.dp)) {
-            Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text("ورود به بخش گوشی‌های نزدیک")
-        }
-        OutlinedButton(onClick = onHotspot, modifier = Modifier.fillMaxWidth().height(54.dp)) {
-            Icon(Icons.Default.WifiTethering, null); Spacer(Modifier.width(8.dp)); Text("اتصال با هات‌اسپات محلی")
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, Blue.copy(alpha = 0.42f), RoundedCornerShape(24.dp))
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                Icon(Icons.Default.PhoneAndroid, null, tint = Blue, modifier = Modifier.size(46.dp))
+                Text("انتقال به گوشی‌های نزدیک", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("گوشی‌های نزدیک را پیدا کن و دستگاه مقصد را انتخاب کن.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                OutlinedButton(
+                    onClick = onFindPhone,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(15.dp)
+                ) {
+                    Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text("جست‌وجوی گوشی‌های نزدیک")
+                }
+            }
         }
     }
 }
@@ -2234,6 +2261,13 @@ private fun SettingsPage(modifier: Modifier, status: String, languageLabel: Stri
             modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Image(
+                painter = painterResource(R.drawable.javadi_logo),
+                contentDescription = "JAVADI logo",
+                modifier = Modifier.size(width = 116.dp, height = 88.dp),
+                contentScale = ContentScale.Fit
+            )
+            Spacer(Modifier.height(2.dp))
             MaterialText(
                 text = "J A V A D I",
                 color = Color(0xFFD8D1E8).copy(alpha = 0.78f),

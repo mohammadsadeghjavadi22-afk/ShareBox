@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "2.43.1-nearby-kotlin-compat"
+        versionCode = 48
+        versionName = "2.43.2-shareit-layout-javadi-logo"
     }
     buildFeatures { compose = true }
     compileOptions {
