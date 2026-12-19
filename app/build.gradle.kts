@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "2.43.2-shareit-layout-javadi-logo"
+        versionCode = 50
+        versionName = "2.43.4-avatar-profile-exchange"
     }
     buildFeatures { compose = true }
     compileOptions {

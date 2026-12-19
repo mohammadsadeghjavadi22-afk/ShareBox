@@ -111,7 +111,7 @@ import android.graphics.Bitmap
 
 private const val PORT = 45454
 private const val INVITE_PORT = 45455
-private const val INVITE_MAGIC = 0x53424931 // SBI1
+private const val INVITE_MAGIC = 0x53424932 // SBI2: includes profile avatar metadata
 private val Bg = Color(0xFF080711)
 private val Panel = Color(0xFF171426)
 private val Panel2 = Color(0xFF211B35)
@@ -505,6 +505,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var pendingNearbyInvite by remember { mutableStateOf(false) }
     var invitationServerSocket by remember { mutableStateOf<ServerSocket?>(null) }
     var incomingInviteSender by remember { mutableStateOf("") }
+    var incomingInviteAvatar by remember { mutableStateOf("nova") }
+    var remotePeerAvatar by remember { mutableStateOf("nova") }
+    var enlargedAvatar by remember { mutableStateOf<String?>(null) }
     var incomingInviteDetails by remember { mutableStateOf("") }
     var incomingInviteDecision by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     val activeSendSocket = TransferRuntime.activeSendSocket
@@ -667,6 +670,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         val output = DataOutputStream(inviteSocket.getOutputStream())
                         if (input.readInt() != INVITE_MAGIC) throw SecurityException("درخواست اتصال نامعتبر است")
                         val senderName = input.readUTF().take(80).ifBlank { "گوشی ناشناس" }
+                        val senderAvatar = input.readUTF().take(16).takeIf { it in setOf("nova", "orbit", "spark") } ?: "nova"
                         val count = input.readInt()
                         if (count !in 1..100) throw IllegalArgumentException("فهرست فایل‌های ارسالی نامعتبر است")
                         val items = ArrayList<Pair<String, Long>>(count)
@@ -678,6 +682,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         val decision = CompletableDeferred<Boolean>()
                         withContext(Dispatchers.Main) {
                             incomingInviteSender = senderName
+                            incomingInviteAvatar = senderAvatar
                             incomingInviteDetails = items.take(5).joinToString("\n") { (name, size) ->
                                 val mb = size / (1024.0 * 1024.0)
                                 "$name — ${String.format(Locale.US, "%.2f", mb)} MB"
@@ -694,7 +699,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             }
                         }
                         output.writeBoolean(accepted)
-                        if (accepted) output.writeUTF(sessionPin)
+                        if (accepted) { output.writeUTF(sessionPin); output.writeUTF(selectedAvatar) }
                         output.flush()
                         if (accepted) withContext(Dispatchers.Main) {
                             status = "$senderName تأیید شد؛ دریافت ${items.size} مورد آغاز می‌شود."
@@ -784,12 +789,15 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val input = DataInputStream(inviteSocket.getInputStream())
                 output.writeInt(INVITE_MAGIC)
                 output.writeUTF(deviceProfile.take(80))
+                output.writeUTF(selectedAvatar)
                 output.writeInt(chosen.size)
                 chosen.forEach { file -> output.writeUTF(file.name.take(180)); output.writeLong(file.size.coerceAtLeast(0L)) }
                 output.flush()
                 val accepted = input.readBoolean()
                 if (!accepted) throw IllegalStateException("دریافت‌کننده درخواست ارسال را نپذیرفت یا پاسخی نداد.")
                 val acceptedPin = input.readUTF()
+                val receiverAvatar = input.readUTF().take(16).takeIf { it in setOf("nova", "orbit", "spark") } ?: "nova"
+                withContext(Dispatchers.Main) { remotePeerAvatar = receiverAvatar }
                 if (acceptedPin.length != 6 || (expectedPin.isNotBlank() && acceptedPin != expectedPin)) {
                     throw SecurityException("کد اتصال با QR دریافت‌کننده مطابقت ندارد.")
                 }
@@ -906,7 +914,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var wifiDirectInfo by remember { mutableStateOf<WifiP2pInfo?>(null) }
     val wifiDirectController = remember(context) {
         WifiDirectController(context,
-            onPeers = { peers -> wifiDirectPeers.clear(); wifiDirectPeers.addAll(peers) },
+            onPeers = { peers ->
+                wifiDirectPeers.clear(); wifiDirectPeers.addAll(peers)
+                nearbyDevices.clear()
+                nearbyDevices.addAll(peers.map { NearbyDevice("p2p:${it.deviceAddress}", it.deviceName.ifBlank { "گوشی نزدیک" }) })
+            },
             onConnection = { info ->
                 wifiDirectInfo = info
                 if (info?.groupFormed == true) {
@@ -1022,9 +1034,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         })
     }
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result.values.all { it }) {
-            if (receiverHostMode) nearbyController.startAdvertising(deviceProfile) else nearbyController.startDiscovery()
-        } else status = "برای استفاده از Google Nearby، مجوزهای دستگاه‌های نزدیک لازم است."
+        if (!result.values.all { it }) status = "مجوزهای دستگاه‌های نزدیک داده نشد؛ برای Wi-Fi Direct لازم‌اند."
     }
     fun nearbyPermissions(): Array<String> = when {
         Build.VERSION.SDK_INT >= 33 -> arrayOf(
@@ -1042,16 +1052,13 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
     fun startNearbyDiscovery() {
-        nearbyDevices.clear()
-        udpEndpointByDeviceId.clear()
+        // The nearby-phone option is Wi-Fi Direct peer discovery only.
+        // Google Nearby and UDP discovery are intentionally not started here.
+        nearbyController.stopAll()
         udpDiscoveryController.stop()
-        udpDiscoveryController.start(
-            deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().ifBlank { "sharebox-${Build.MODEL.hashCode()}" },
-            deviceName = deviceProfile
-        )
-        val required = nearbyPermissions()
-        val missing = required.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) nearbyController.startDiscovery() else nearbyPermissionLauncher.launch(missing.toTypedArray())
+        udpEndpointByDeviceId.clear()
+        nearbyDevices.clear()
+        discoverWifiDirect()
     }
 
     // Keep refreshing the Wi-Fi Direct peer list after a QR scan. Some Android
@@ -1214,12 +1221,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         // Receiver QR screen (tab 10); hotspot receiver screen (tab 17).
         // Bind invitation + transfer sockets before advertising the receiver to peers.
         launchReceiverServer("")
-        if (useWifiDirect) {
-            udpDiscoveryController.start(
-                deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().ifBlank { "sharebox-${Build.MODEL.hashCode()}" },
-                deviceName = deviceProfile
-            )
-        }
+        if (useWifiDirect) udpDiscoveryController.stop()
         startTransferForeground(context, "ShareBox آماده دریافت است")
         if (useWifiDirect) {
             wifiPermissionPurpose = "receiver"
@@ -1273,13 +1275,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
 
     fun switchReceiverToNearby() {
-        receiverNearbyMode = true
-        nearbyDevices.clear()
-        wifiDirectController.removeGroup {
-            val missing = nearbyPermissions().filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-            if (missing.isEmpty()) nearbyController.startAdvertising(deviceProfile)
-            else nearbyPermissionLauncher.launch(missing.toTypedArray())
-        }
+        // Google Nearby receiver mode has been retired. The receiver always hosts Wi-Fi Direct.
+        receiverNearbyMode = false
+        nearbyController.stopAll()
+        status = "برای دریافت مستقیم، QR را نمایش بده یا از بخش گوشی‌های نزدیک Wi-Fi Direct استفاده کن."
     }
 
     fun switchReceiverToQr() {
@@ -1548,17 +1547,20 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     Modifier.padding(padding), nearbyDevices.toList(), status, selectedSenderName,
                     onRefresh = { startNearbyDiscovery() },
                     onConnect = { device ->
-                        selectedSenderName = device.name
-                        if (device.endpointId.startsWith("udp:")) {
-                            val host = device.endpointId.removePrefix("udp:")
-                            status = "گوشی ${device.name} در شبکه محلی پیدا شد؛ در حال ارسال درخواست امن..."
-                            beginDirectInvite(host, useWifiDirect = false)
+                        val address = device.endpointId.removePrefix("p2p:")
+                        val target = wifiDirectPeers.firstOrNull { it.deviceAddress.equals(address, ignoreCase = true) }
+                        if (target == null) {
+                            status = "گوشی از فهرست Wi-Fi Direct ناپدید شد؛ دوباره جست‌وجو کن."
+                            startNearbyDiscovery()
                         } else {
-                            status = "در حال برقراری اتصال Google Nearby با ${device.name}..."
-                            nearbyController.requestConnection(device.endpointId, deviceProfile)
+                            selectedSenderName = device.name
+                            pendingDirectPin = ""
+                            pendingNearbyInvite = true
+                            status = "در حال اتصال مستقیم Wi-Fi Direct به ${device.name}..."
+                            wifiDirectController.connect(target)
                         }
                     },
-                    onBack = { nearbyController.stopDiscovery(); udpDiscoveryController.stop(); tab = 6 }
+                    onBack = { nearbyController.stopAll(); udpDiscoveryController.stop(); tab = 6 }
                 )
             }
         }
@@ -1567,7 +1569,17 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             AlertDialog(
                 onDismissRequest = { if (!inviteDecision.isCompleted) inviteDecision.complete(false) },
                 title = { Text("درخواست دریافت فایل") },
-                text = { Text("${incomingInviteSender} می‌خواهد ${incomingInviteDetails}") },
+                text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val inviteAvatarRes = when (incomingInviteAvatar) {
+                            "orbit" -> R.drawable.sharebox_avatar_orbit
+                            "spark" -> R.drawable.sharebox_avatar_spark
+                            else -> R.drawable.sharebox_avatar_nova
+                        }
+                        Image(painterResource(inviteAvatarRes), contentDescription = "آواتار فرستنده", modifier = Modifier.size(64.dp).clip(CircleShape))
+                        Text("${incomingInviteSender} می‌خواهد ${incomingInviteDetails}")
+                    }
+                },
                 confirmButton = {
                     TextButton(onClick = { if (!inviteDecision.isCompleted) inviteDecision.complete(true) }) {
                         Text("تأیید دریافت")
@@ -1579,6 +1591,16 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     }
                 }
             )
+        }
+        enlargedAvatar?.let { avatarId ->
+            val avatarRes = when (avatarId) {
+                "orbit" -> R.drawable.sharebox_avatar_orbit
+                "spark" -> R.drawable.sharebox_avatar_spark
+                else -> R.drawable.sharebox_avatar_nova
+            }
+            AlertDialog(onDismissRequest = { enlargedAvatar = null },
+                confirmButton = { TextButton(onClick = { enlargedAvatar = null }) { Text("بستن") } },
+                text = { Image(painterResource(avatarRes), contentDescription = "آواتار بزرگ‌شده", modifier = Modifier.size(176.dp)) })
         }
         if (showSplash) {
             ShareBoxSplashScreen()
@@ -1759,15 +1781,15 @@ private fun SenderQrPage(
         if (nearbyMode) {
             Icon(Icons.Default.Radar, null, tint = Blue, modifier = Modifier.size(72.dp))
             Text("حالت گوشی‌های نزدیک فعال است", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Text("گوشی فرستنده از بخش Google Nearby می‌تواند این دستگاه را پیدا کند.", color = Muted, textAlign = TextAlign.Center, fontSize = 12.sp)
-            OutlinedButton(onClick = onQrMode, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.QrCode, null); Spacer(Modifier.width(8.dp)); Text("بازگشت به QR و Wi-Fi Direct") }
+            Text("حالت گوشی‌های نزدیک با Wi-Fi Direct در صفحه اتصال فرستنده انجام می‌شود.", color = Muted, textAlign = TextAlign.Center, fontSize = 12.sp)
+            OutlinedButton(onClick = onQrMode, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.QrCode, null); Spacer(Modifier.width(8.dp)); Text("نمایش QR اتصال مستقیم") }
         } else {
             ConnectionQr(ip, pin, deviceName)
             Text("گوشی فرستنده این QR را اسکن کند", color = Muted, fontSize = 12.sp)
             Text("کد اتصال: $pin", color = Blue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
             Text("QR فقط برای اتصال Wi-Fi Direct است.", color = Color.White)
-            OutlinedButton(onClick = onNearbyMode, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Radar, null); Spacer(Modifier.width(8.dp)); Text("فعال‌کردن گوشی‌های نزدیک (Nearby)") }
+
         }
         Spacer(Modifier.height(18.dp))
         Text("آماده دریافت فایل و برنامه", color = Color.White)
@@ -2094,7 +2116,7 @@ private fun NearbySearchPage(
                 Icon(Icons.Default.Wifi, null, tint = Blue, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(if (peers.isEmpty()) "در حال جست‌وجوی گوشی‌ها…" else "گوشی‌های پیدا‌شده", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("در گوشی مقصد «دریافت» را فعال کن. Google Nearby می‌تواند بدون مودم مشترک کار کند؛ کشف UDP برای مسیر شبکهٔ محلی به اتصال هر دو گوشی به یک Wi‑Fi یا هات‌اسپات نیاز دارد.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("در گوشی مقصد دریافت را فعال کن و Wi‑Fi هر دو گوشی را روشن نگه دار. با انتخاب گوشی، اتصال مستقیم Wi‑Fi Direct آغاز می‌شود؛ نیازی به مودم مشترک نیست.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(7.dp)); Text("جست‌وجوی دوباره") }
             }
@@ -2108,15 +2130,25 @@ private fun NearbySearchPage(
                 }
             }
         } else {
-            Text("برای اتصال، گوشی دریافت‌کننده را انتخاب کن:", color = Muted, fontSize = 12.sp)
+            Text("گوشی مقصد را لمس کن تا اتصال مستقیم شروع شود:", color = Muted, fontSize = 12.sp)
             peers.forEach { device ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { onConnect(device) }) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PhoneAndroid, null, tint = Blue, modifier = Modifier.size(28.dp))
+                        val avatarRes = when ((device.endpointId.hashCode().ushr(1) % 3)) {
+                            0 -> R.drawable.sharebox_avatar_nova
+                            1 -> R.drawable.sharebox_avatar_orbit
+                            else -> R.drawable.sharebox_avatar_spark
+                        }
+                        Image(painter = painterResource(avatarRes), contentDescription = "آواتار ${device.name}",
+                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable { enlargedAvatar = when (avatarRes) {
+                                R.drawable.sharebox_avatar_nova -> "nova"
+                                R.drawable.sharebox_avatar_orbit -> "orbit"
+                                else -> "spark"
+                            } })
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(if (device.endpointId.startsWith("udp:")) "پیداشده در شبکهٔ محلی؛ انتقال TCP" else "پیداشده با Google Nearby", color = Muted, fontSize = 11.sp)
+                            Text("پیداشده با Wi‑Fi Direct؛ لمس برای اتصال", color = Muted, fontSize = 11.sp)
                         }
                         Text("انتخاب", color = Blue, fontWeight = FontWeight.Bold)
                     }
