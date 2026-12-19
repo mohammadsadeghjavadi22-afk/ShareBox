@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "2.38.2-build-fixes"
+        versionCode = 46
+        versionName = "2.43.0-hotspot-lan-integration"
     }
     buildFeatures { compose = true }
     compileOptions {

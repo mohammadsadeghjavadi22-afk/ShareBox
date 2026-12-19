@@ -513,6 +513,45 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var appsLoading by remember { mutableStateOf(false) }
     val selectedApps = remember { mutableStateListOf<InstalledApp>() }
     val scope = rememberCoroutineScope()
+    val nearbyDevices = remember { mutableStateListOf<NearbyDevice>() }
+    val udpEndpointByDeviceId = remember { mutableStateMapOf<String, String>() }
+    var hotspotSsid by remember { mutableStateOf("") }
+    var hotspotPassword by remember { mutableStateOf("") }
+    var hotspotStarting by remember { mutableStateOf(false) }
+    val localHotspotController = remember(context) { LocalHotspotController(context) }
+    val udpDiscoveryController = remember(context) {
+        UdpDiscoveryController(
+            context = context,
+            servicePort = INVITE_PORT,
+            scope = scope,
+            listener = object : UdpDiscoveryController.Listener {
+                override fun onPeerFound(peer: UdpDiscoveryController.Peer) {
+                    scope.launch(Dispatchers.Main) {
+                        val key = "udp:${peer.address.hostAddress}"
+                        udpEndpointByDeviceId[peer.deviceId] = key
+                        val item = NearbyDevice(key, peer.deviceName)
+                        val index = nearbyDevices.indexOfFirst { it.endpointId == key }
+                        if (index < 0) nearbyDevices.add(item) else nearbyDevices[index] = item
+                    }
+                }
+                override fun onPeerLost(deviceId: String) {
+                    scope.launch(Dispatchers.Main) {
+                        val key = udpEndpointByDeviceId.remove(deviceId) ?: return@launch
+                        nearbyDevices.removeAll { it.endpointId == key }
+                    }
+                }
+                override fun onError(message: String) {
+                    scope.launch(Dispatchers.Main) { status = message }
+                }
+            }
+        )
+    }
+    DisposableEffect(udpDiscoveryController, localHotspotController) {
+        onDispose {
+            udpDiscoveryController.stop()
+            localHotspotController.stop()
+        }
+    }
     val firstRunPermissionPrefs = remember { context.getSharedPreferences("sharebox_first_run", Context.MODE_PRIVATE) }
     val firstRunPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val denied = result.filterValues { !it }.keys
@@ -713,7 +752,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
 
 
-    fun beginDirectInvite(host: String, expectedPin: String = "") {
+    fun beginDirectInvite(host: String, expectedPin: String = "", useWifiDirect: Boolean = true) {
         if (host.isBlank()) return
         tab = 15
         status = "در حال برقراری اتصال مستقیم؛ انتقال بلافاصله پس از اتصال شروع می‌شود..."
@@ -728,7 +767,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     if (socket == null) {
                         val attempt = Socket()
                         try {
-                            bindToWifiDirectNetwork(context, attempt, host)
+                            if (useWifiDirect) bindToWifiDirectNetwork(context, attempt, host)
                             attempt.connect(java.net.InetSocketAddress(host, INVITE_PORT), 2500)
                             socket = attempt
                         } catch (e: Exception) {
@@ -824,7 +863,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
 
 
-    val nearbyDevices = remember { mutableStateListOf<NearbyDevice>() }
     fun beginDirectReceive(host: String, sessionPin: String) {
         if (receiverTransferStarted || host.isBlank() || sessionPin.length != 6) return
         receiverTransferStarted = true
@@ -910,6 +948,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         )
     }
     var nearbyConnectedEndpoint by remember { mutableStateOf("") }
+    var nearbySentCompleted by remember { mutableIntStateOf(0) }
+    var nearbyCompletedBytes by remember { mutableLongStateOf(0L) }
+    val nearbyPayloadBytes = remember { mutableStateMapOf<Long, Long>() }
     val nearbyController = remember(context) {
         NearbyConnectionsController(context, context.packageName, object : NearbyConnectionsController.Callbacks {
             override fun onStatus(message: String) { status = message }
@@ -940,37 +981,41 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             override fun onPayloadReceived(endpointId: String, payload: com.google.android.gms.nearby.connection.Payload) {
                 status = if (payload.type == com.google.android.gms.nearby.connection.Payload.Type.FILE) "فایل از طریق Nearby در حال دریافت است..." else "اطلاعات انتقال Nearby دریافت شد."
             }
-            override fun onPayloadFileCompleted(endpointId: String, file: File) {
-                scope.launch(Dispatchers.IO) {
-                    try {
-                        val extracted = extractNearbyBundle(context, file)
-                        withContext(Dispatchers.Main) {
-                            completedReceivedNames = extracted
-                            history = (extracted.map { "دریافت: $it" } + history).take(100)
-                            saveHistory(context, history)
-                            progress = 1f
-                            sending = false
-                            status = "دریافت ${extracted.size} فایل از Nearby کامل شد."
-                            tab = 12
-                        }
-                    } catch (error: Exception) {
-                        withContext(Dispatchers.Main) { status = "بازکردن بسته دریافتی ناموفق بود: ${error.message ?: "خطای فایل"}" }
+            override fun onPayloadFileCompleted(endpointId: String, file: File, displayName: String, isLast: Boolean) {
+                scope.launch(Dispatchers.Main) {
+                    completedReceivedNames = completedReceivedNames + displayName
+                    history = (listOf("دریافت: $displayName") + history).take(100)
+                    saveHistory(context, history)
+                    status = "فایل $displayName دریافت و ذخیره شد."
+                    if (isLast) {
+                        progress = 1f
+                        sending = false
+                        status = "دریافت ${completedReceivedNames.size} فایل از Nearby کامل شد."
+                        tab = 12
                     }
                 }
             }
             override fun onPayloadProgress(endpointId: String, payloadId: Long, bytesTransferred: Long, totalBytes: Long, payloadStatus: Int) {
-                if (totalBytes > 0) {
-                    transferredBytes = bytesTransferred
-                    transferTotalBytes = totalBytes
-                    progress = (bytesTransferred.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                if (totalBytes > 0 && endpointId == nearbyConnectedEndpoint && !receiverHostMode && sending) {
+                    nearbyPayloadBytes[payloadId] = bytesTransferred
+                    transferredBytes = (nearbyCompletedBytes + nearbyPayloadBytes.values.sum()).coerceAtMost(transferTotalBytes)
+                    progress = (transferredBytes.toFloat() / transferTotalBytes.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
                 }
                 if (payloadStatus == com.google.android.gms.nearby.connection.PayloadTransferUpdate.Status.SUCCESS &&
                     endpointId == nearbyConnectedEndpoint && !receiverHostMode && sending && files.isNotEmpty()) {
-                    progress = 1f
-                    sending = false
-                    status = "ارسال ${files.size} فایل از طریق Google Nearby کامل شد."
-                    history = (files.map { "ارسال: ${it.name}" } + history).take(100)
-                    saveHistory(context, history)
+                    nearbySentCompleted += 1
+                    nearbyCompletedBytes = (nearbyCompletedBytes + totalBytes).coerceAtMost(transferTotalBytes)
+                    nearbyPayloadBytes.remove(payloadId)
+                    transferredBytes = nearbyCompletedBytes
+                    progress = (transferredBytes.toFloat() / transferTotalBytes.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                    status = "ارسال فایل ${nearbySentCompleted} از ${files.size} کامل شد."
+                    if (nearbySentCompleted >= files.size) {
+                        progress = 1f
+                        sending = false
+                        status = "ارسال ${files.size} فایل از طریق Google Nearby کامل شد."
+                        history = (files.map { "ارسال: ${it.name}" } + history).take(100)
+                        saveHistory(context, history)
+                    }
                 }
             }
         })
@@ -997,6 +1042,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
     fun startNearbyDiscovery() {
         nearbyDevices.clear()
+        udpEndpointByDeviceId.clear()
+        udpDiscoveryController.stop()
+        udpDiscoveryController.start(
+            deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().ifBlank { "sharebox-${Build.MODEL.hashCode()}" },
+            deviceName = deviceProfile
+        )
         val required = nearbyPermissions()
         val missing = required.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isEmpty()) nearbyController.startDiscovery() else nearbyPermissionLauncher.launch(missing.toTypedArray())
@@ -1141,7 +1192,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
 
 
-    fun startReceiverHost() {
+    fun startReceiverHost(useWifiDirect: Boolean = true) {
         receiverHostMode = true
         receiverNearbyMode = false
         receiverOn = true
@@ -1158,17 +1209,65 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         receiverConnected = false
         senderQrIp = ""
         receiverP2pAddress = ""
-        tab = 10
-        // Receiver QR screen (tab 10); language selection uses tab 16.
+        tab = if (useWifiDirect) 10 else 17
+        // Receiver QR screen (tab 10); hotspot receiver screen (tab 17).
         // Bind invitation + transfer sockets before advertising the receiver to peers.
         launchReceiverServer("")
+        if (useWifiDirect) {
+            udpDiscoveryController.start(
+                deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().ifBlank { "sharebox-${Build.MODEL.hashCode()}" },
+                deviceName = deviceProfile
+            )
+        }
         startTransferForeground(context, "ShareBox آماده دریافت است")
-        wifiPermissionPurpose = "receiver"
-        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
-            wifiDirectController.createReceiverGroup()
+        if (useWifiDirect) {
+            wifiPermissionPurpose = "receiver"
+            val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+            if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+                wifiDirectController.createReceiverGroup()
+            } else {
+                wifiPermissionLauncher.launch(arrayOf(permission))
+            }
         } else {
-            wifiPermissionLauncher.launch(arrayOf(permission))
+            senderQrIp = localIp(context).orEmpty()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                hotspotStarting = false
+                status = "هات‌اسپات محلی به Android 8 یا بالاتر نیاز دارد."
+            } else {
+                hotspotStarting = true
+                localHotspotController.start(object : LocalHotspotController.Listener {
+                    override fun onStarted(details: LocalHotspotController.Details) {
+                        hotspotSsid = details.ssid
+                        hotspotPassword = details.password
+                        senderQrIp = localIp(context).orEmpty()
+                        // Rebind UDP after Android has brought up the hotspot network.
+                        udpDiscoveryController.stop()
+                        udpDiscoveryController.start(
+                            deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().ifBlank { "sharebox-${Build.MODEL.hashCode()}" },
+                            deviceName = deviceProfile
+                        )
+                        hotspotStarting = false
+                        status = if (senderQrIp.isBlank()) "هات‌اسپات فعال شد؛ گوشی فرستنده را به شبکه وصل کن و جست‌وجوی گوشی‌های نزدیک را بزن. اگر دستگاه پیدا نشد، بررسی شبکه لازم است." else "هات‌اسپات فعال شد؛ گوشی فرستنده را به شبکه وصل کن و در گوشی فرستنده جست‌وجوی گوشی‌های نزدیک را بزن."
+                    }
+                    override fun onStopped() {
+                        hotspotStarting = false
+                        status = "هات‌اسپات این جلسه متوقف شد."
+                    }
+                    override fun onFailed(reason: String) {
+                        udpDiscoveryController.stop()
+                        try { invitationServerSocket?.close() } catch (_: Exception) {}
+                        invitationServerSocket = null
+                        try { senderServer?.close() } catch (_: Exception) {}
+                        senderServer = null
+                        senderServerStarted = false
+                        receiverOn = false
+                        senderWaiting = false
+                        stopTransferForeground(context)
+                        hotspotStarting = false
+                        status = reason
+                    }
+                })
+            }
         }
     }
 
@@ -1365,19 +1464,22 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         if (nearbyConnectedEndpoint.isBlank()) status = "ابتدا اتصال Nearby را برقرار کن."
                         else if (files.isEmpty()) status = "ابتدا فایل انتخاب کن."
                         else {
-                            sending = true; progress = 0f; transferredBytes = 0L
+                            sending = true; progress = 0f; transferredBytes = 0L; nearbySentCompleted = 0; nearbyCompletedBytes = 0L; nearbyPayloadBytes.clear()
                             transferTotalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
-                            status = "در حال آماده‌سازی بسته انتقال Nearby..."
+                            completedReceivedNames = emptyList()
+                            status = "در حال آماده‌سازی صف انتقال فایل‌ها..."
+                            val chosenFiles = files.toList()
                             scope.launch(Dispatchers.IO) {
                                 try {
-                                    val bundle = createNearbyBundle(context, files)
-                                    withContext(Dispatchers.Main) {
-                                        transferTotalBytes = bundle.length()
-                                        status = "در حال ارسال فایل‌ها از طریق Google Nearby..."
+                                    chosenFiles.forEachIndexed { index, picked ->
+                                        val staged = File(context.cacheDir, "nearby_send_${System.currentTimeMillis()}_${index}.tmp")
+                                        context.contentResolver.openInputStream(picked.uri)?.use { input -> staged.outputStream().buffered().use { output -> input.copyTo(output) } }
+                                            ?: throw java.io.IOException("خواندن فایل ${picked.name} ممکن نشد.")
+                                        withContext(Dispatchers.Main) { status = "در حال ارسال فایل ${index + 1} از ${chosenFiles.size}: ${picked.name}" }
+                                        nearbyController.sendFile(nearbyConnectedEndpoint, staged, picked.name, index == chosenFiles.lastIndex)
                                     }
-                                    nearbyController.sendFile(nearbyConnectedEndpoint, bundle)
                                 } catch (error: Exception) {
-                                    withContext(Dispatchers.Main) { sending = false; status = "ارسال Nearby ناموفق بود: ${error.message ?: "خطای آماده‌سازی فایل"}" }
+                                    withContext(Dispatchers.Main) { sending = false; status = "ارسال Nearby ناموفق بود: ${error.message ?: "خطای انتقال فایل"}" }
                                 }
                             }
                         }
@@ -1422,17 +1524,44 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 6 -> ConnectionOptionsPage(
                     Modifier.padding(padding),
                     onScanQr = { qrScanner.launch(ScanOptions().setPrompt("QR نمایش‌داده‌شده در گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) },
-                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; tab = 13; startNearbyDiscovery() }
+                    onFindPhone = { receiverHostMode = false; pendingDirectPin = ""; pendingNearbyInvite = false; selectedSenderName = ""; tab = 13; startNearbyDiscovery() },
+                    onHotspot = {
+                        hotspotSsid = ""; hotspotPassword = ""; hotspotStarting = false
+                        startReceiverHost(useWifiDirect = false)
+                    }
+                )
+                17 -> HotspotReceiverPage(
+                    Modifier.padding(padding), hotspotSsid, hotspotPassword, senderQrPin,
+                    senderQrIp, hotspotStarting, status,
+                    onStop = {
+                        localHotspotController.stop()
+                        udpDiscoveryController.stop()
+                        hotspotSsid = ""; hotspotPassword = ""; hotspotStarting = false
+                        receiverOn = false; senderWaiting = false
+                        try { invitationServerSocket?.close() } catch (_: Exception) {}
+                        invitationServerSocket = null
+                        try { senderServer?.close() } catch (_: Exception) {}
+                        senderServer = null; senderServerStarted = false
+                        stopTransferForeground(context)
+                        status = "جلسهٔ هات‌اسپات متوقف شد."
+                        tab = 0
+                    }
                 )
                 13 -> NearbySearchPage(
                     Modifier.padding(padding), nearbyDevices.toList(), status, selectedSenderName,
                     onRefresh = { startNearbyDiscovery() },
                     onConnect = { device ->
                         selectedSenderName = device.name
-                        status = "در حال برقراری اتصال Google Nearby با ${device.name}..."
-                        nearbyController.requestConnection(device.endpointId, deviceProfile)
+                        if (device.endpointId.startsWith("udp:")) {
+                            val host = device.endpointId.removePrefix("udp:")
+                            status = "گوشی ${device.name} در شبکه محلی پیدا شد؛ در حال ارسال درخواست امن..."
+                            beginDirectInvite(host, useWifiDirect = false)
+                        } else {
+                            status = "در حال برقراری اتصال Google Nearby با ${device.name}..."
+                            nearbyController.requestConnection(device.endpointId, deviceProfile)
+                        }
                     },
-                    onBack = { nearbyController.stopDiscovery(); tab = 6 }
+                    onBack = { nearbyController.stopDiscovery(); udpDiscoveryController.stop(); tab = 6 }
                 )
             }
         }
@@ -1867,7 +1996,7 @@ private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin
 }
 
 @Composable
-private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFindPhone: () -> Unit) {
+private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFindPhone: () -> Unit, onHotspot: () -> Unit) {
     Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("اتصال دستگاه‌ها", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("QR فقط برای Wi-Fi Direct است؛ بخش گوشی‌های نزدیک از Google Nearby استفاده می‌کند. به مودم مشترک نیاز نیست.", color = Muted, fontSize = 13.sp)
@@ -1886,6 +2015,40 @@ private fun ConnectionOptionsPage(modifier: Modifier, onScanQr: () -> Unit, onFi
         OutlinedButton(onClick = onFindPhone, modifier = Modifier.fillMaxWidth().height(54.dp)) {
             Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text("ورود به بخش گوشی‌های نزدیک")
         }
+        OutlinedButton(onClick = onHotspot, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+            Icon(Icons.Default.WifiTethering, null); Spacer(Modifier.width(8.dp)); Text("اتصال با هات‌اسپات محلی")
+        }
+    }
+}
+
+@Composable
+private fun HotspotReceiverPage(
+    modifier: Modifier, ssid: String, password: String, pin: String, ip: String,
+    starting: Boolean, status: String, onStop: () -> Unit
+) {
+    Column(modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("دریافت با هات‌اسپات", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.WifiTethering, null, tint = Blue, modifier = Modifier.size(42.dp))
+                if (starting) {
+                    CircularProgressIndicator(color = Blue)
+                    Text("در انتظار تأیید و فعال‌شدن هات‌اسپات توسط Android…", color = Color.White)
+                } else if (ssid.isNotBlank()) {
+                    Text("هات‌اسپات فعال است", color = Color(0xFF9BE7B0), fontWeight = FontWeight.Bold)
+                    Text("نام شبکه: $ssid", color = Color.White)
+                    Text("رمز شبکه: $password", color = Color.White)
+                    Text("کد تأیید ShareBox: $pin", color = Color.White)
+                    if (ip.isNotBlank()) Text("نشانی شبکه: $ip", color = Muted)
+                    Text("در گوشی فرستنده ابتدا به این Wi‑Fi وصل شو، سپس «گوشی‌های نزدیک» را جست‌وجو کن و دستگاه دریافت‌کننده را انتخاب کن. انتقال فایل از TCP محلی انجام می‌شود.", color = Muted, fontSize = 12.sp)
+                } else {
+                    Text("هات‌اسپات فعال نشد.", color = Color.White)
+                }
+            }
+        }
+        Text(status, color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.weight(1f))
+        OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(8.dp)); Text("توقف جلسه") }
     }
 }
 
@@ -1904,7 +2067,7 @@ private fun NearbySearchPage(
                 Icon(Icons.Default.Wifi, null, tint = Blue, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(if (peers.isEmpty()) "در حال جست‌وجوی گوشی‌ها…" else "گوشی‌های پیدا‌شده", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("در گوشی مقصد ابتدا «دریافت» را فعال کن. این فهرست با Google Nearby و بدون نیاز به مودم مشترک جست‌وجو می‌شود.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("در گوشی مقصد «دریافت» را فعال کن. Google Nearby می‌تواند بدون مودم مشترک کار کند؛ کشف UDP برای مسیر شبکهٔ محلی به اتصال هر دو گوشی به یک Wi‑Fi یا هات‌اسپات نیاز دارد.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(7.dp)); Text("جست‌وجوی دوباره") }
             }
@@ -1926,7 +2089,7 @@ private fun NearbySearchPage(
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text("دستگاه پیدا‌شده با Google Nearby", color = Muted, fontSize = 11.sp)
+                            Text(if (device.endpointId.startsWith("udp:")) "پیداشده در شبکهٔ محلی؛ انتقال TCP" else "پیداشده با Google Nearby", color = Muted, fontSize = 11.sp)
                         }
                         Text("انتخاب", color = Blue, fontWeight = FontWeight.Bold)
                     }
