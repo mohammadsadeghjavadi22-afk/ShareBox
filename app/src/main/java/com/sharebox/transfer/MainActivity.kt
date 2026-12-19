@@ -467,7 +467,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var appLanguage by remember { mutableStateOf(languagePrefs.getString("app_language", "fa")?.takeIf { it in setOf("fa", "en", "ar") } ?: "fa") }
     val profileOptions = remember { (1..30).map { "ShareBox Phone %02d".format(Locale.US, it) } }
     var deviceProfile by remember { mutableStateOf(languagePrefs.getString("device_profile", "").orEmpty().ifBlank { Build.MODEL.ifBlank { "Android" } }) }
-    val avatarOptions = remember { listOf("nova", "orbit", "spark") }
+    val avatarOptions = remember { listOf("nova", "orbit", "fox", "kitten", "owl", "panda", "penguin", "bunny", "dragon", "koala", "raccoon", "star") }
     var selectedAvatar by remember { mutableStateOf(languagePrefs.getString("profile_avatar", "nova")?.takeIf { it in avatarOptions } ?: "nova") }
     var languageSearch by remember { mutableStateOf("") }
     var files by remember { mutableStateOf(listOf<PickedFile>()) }
@@ -670,7 +670,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         val output = DataOutputStream(inviteSocket.getOutputStream())
                         if (input.readInt() != INVITE_MAGIC) throw SecurityException("درخواست اتصال نامعتبر است")
                         val senderName = input.readUTF().take(80).ifBlank { "گوشی ناشناس" }
-                        val senderAvatar = input.readUTF().take(16).takeIf { it in setOf("nova", "orbit", "spark") } ?: "nova"
+                        val senderAvatar = input.readUTF().take(16).takeIf { it in setOf("nova", "orbit", "fox", "kitten", "owl", "panda", "penguin", "bunny", "dragon", "koala", "raccoon", "star") } ?: "nova"
                         val count = input.readInt()
                         if (count !in 1..100) throw IllegalArgumentException("فهرست فایل‌های ارسالی نامعتبر است")
                         val items = ArrayList<Pair<String, Long>>(count)
@@ -796,7 +796,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val accepted = input.readBoolean()
                 if (!accepted) throw IllegalStateException("دریافت‌کننده درخواست ارسال را نپذیرفت یا پاسخی نداد.")
                 val acceptedPin = input.readUTF()
-                val receiverAvatar = input.readUTF().take(16).takeIf { it in setOf("nova", "orbit", "spark") } ?: "nova"
+                val receiverAvatar = input.readUTF().take(16).takeIf { it in setOf("nova", "orbit", "fox", "kitten", "owl", "panda", "penguin", "bunny", "dragon", "koala", "raccoon", "star") } ?: "nova"
                 withContext(Dispatchers.Main) { remotePeerAvatar = receiverAvatar }
                 if (acceptedPin.length != 6 || (expectedPin.isNotBlank() && acceptedPin != expectedPin)) {
                     throw SecurityException("کد اتصال با QR دریافت‌کننده مطابقت ندارد.")
@@ -1448,7 +1448,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 2 -> ReceiverScanPage(Modifier.padding(padding), status,
                     onScan = { qrScanner.launch(ScanOptions().setPrompt("QR گوشی دریافت‌کننده را اسکن کن").setBeepEnabled(false).setOrientationLocked(false)) })
                 10 -> SenderQrPage(Modifier.padding(padding), senderQrIp, senderQrPin, senderDeviceName, files,
-                    waiting = senderWaiting, nearbyMode = receiverNearbyMode,
+                    waiting = senderWaiting, nearbyMode = receiverNearbyMode, avatar = selectedAvatar,
                     onNearbyMode = { switchReceiverToNearby() }, onQrMode = { switchReceiverToQr() },
                     onCancel = {
                         nearbyController.stopAll()
@@ -1572,14 +1572,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 onDismissRequest = { if (!inviteDecision.isCompleted) inviteDecision.complete(false) },
                 title = { Text("درخواست دریافت فایل") },
                 text = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val inviteAvatarRes = when (incomingInviteAvatar) {
-                            "orbit" -> R.drawable.sharebox_avatar_orbit
-                            "spark" -> R.drawable.sharebox_avatar_spark
-                            else -> R.drawable.sharebox_avatar_nova
-                        }
-                        Image(painterResource(inviteAvatarRes), contentDescription = "آواتار فرستنده", modifier = Modifier.size(64.dp).clip(CircleShape))
-                        Text("${incomingInviteSender} می‌خواهد ${incomingInviteDetails}")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val inviteAvatarRes = avatarDrawable(incomingInviteAvatar)
+                        Image(painterResource(inviteAvatarRes), contentDescription = "آواتار فرستنده", modifier = Modifier.size(76.dp).clip(CircleShape))
+                        Text("فرستنده: ${incomingInviteSender}", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("می‌خواهد فایل‌های زیر را ارسال کند:", color = Muted, fontSize = 12.sp)
+                        Text(incomingInviteDetails, color = Color.White, fontSize = 12.sp)
                     }
                 },
                 confirmButton = {
@@ -1595,11 +1593,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             )
         }
         enlargedAvatar?.let { avatarId ->
-            val avatarRes = when (avatarId) {
-                "orbit" -> R.drawable.sharebox_avatar_orbit
-                "spark" -> R.drawable.sharebox_avatar_spark
-                else -> R.drawable.sharebox_avatar_nova
-            }
+            val avatarRes = avatarDrawable(avatarId)
             AlertDialog(onDismissRequest = { enlargedAvatar = null },
                 confirmButton = { TextButton(onClick = { enlargedAvatar = null }) { Text("بستن") } },
                 text = { Image(painterResource(avatarRes), contentDescription = "آواتار بزرگ‌شده", modifier = Modifier.size(176.dp)) })
@@ -1774,11 +1768,13 @@ private fun ReceiverScanPage(modifier: Modifier, status: String, onScan: () -> U
 @Composable
 private fun SenderQrPage(
     modifier: Modifier, ip: String, pin: String, deviceName: String, files: List<PickedFile>, waiting: Boolean,
-    nearbyMode: Boolean, onNearbyMode: () -> Unit, onQrMode: () -> Unit, onCancel: () -> Unit
+    nearbyMode: Boolean, onNearbyMode: () -> Unit, onQrMode: () -> Unit, onCancel: () -> Unit, avatar: String = "nova"
 ) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Text(if (waiting) "منتظر اتصال گوشی فرستنده" else "آماده دریافت", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("نام گوشی: $deviceName", color = Blue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        Image(painterResource(avatarDrawable(avatar)), contentDescription = "آواتار گوشی دریافت‌کننده", modifier = Modifier.size(92.dp).clip(CircleShape))
         Spacer(Modifier.height(14.dp))
         if (nearbyMode) {
             Icon(Icons.Default.Radar, null, tint = Blue, modifier = Modifier.size(72.dp))
@@ -2137,17 +2133,9 @@ private fun NearbySearchPage(
             peers.forEach { device ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { onConnect(device) }) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val avatarRes = when ((device.endpointId.hashCode().ushr(1) % 3)) {
-                            0 -> R.drawable.sharebox_avatar_nova
-                            1 -> R.drawable.sharebox_avatar_orbit
-                            else -> R.drawable.sharebox_avatar_spark
-                        }
+                        val avatarRes = R.drawable.sharebox_avatar_nova
                         Image(painter = painterResource(avatarRes), contentDescription = "آواتار ${device.name}",
-                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onAvatarClick(when (avatarRes) {
-                                R.drawable.sharebox_avatar_nova -> "nova"
-                                R.drawable.sharebox_avatar_orbit -> "orbit"
-                                else -> "spark"
-                            }) })
+                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onAvatarClick("nova") })
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
@@ -2227,102 +2215,96 @@ private fun SendSelectionPage(
     }
 }
 
+private fun avatarDrawable(id: String): Int = when (id) {
+    "orbit" -> R.drawable.sharebox_avatar_orbit
+    "fox" -> R.drawable.sharebox_avatar_fox
+    "kitten" -> R.drawable.sharebox_avatar_kitten
+    "owl" -> R.drawable.sharebox_avatar_owl
+    "panda" -> R.drawable.sharebox_avatar_panda
+    "penguin" -> R.drawable.sharebox_avatar_penguin
+    "bunny" -> R.drawable.sharebox_avatar_bunny
+    "dragon" -> R.drawable.sharebox_avatar_dragon
+    "koala" -> R.drawable.sharebox_avatar_koala
+    "raccoon" -> R.drawable.sharebox_avatar_raccoon
+    "star" -> R.drawable.sharebox_avatar_star
+    "spark" -> R.drawable.sharebox_avatar_spark
+    else -> R.drawable.sharebox_avatar_nova
+}
+
 @Composable
 private fun SettingsPage(modifier: Modifier, status: String, languageLabel: String, onLanguage: () -> Unit, profileName: String, profiles: List<String>, avatar: String, onAvatar: (String) -> Unit, onProfile: (String) -> Unit, onHelp: () -> Unit) {
-    var profileExpanded by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxSize().padding(20.dp)) {
+    var avatarPickerOpen by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
         Text("تنظیمات ShareBox", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
                 Text("اتصال و شبکه", color = Color.White, fontWeight = FontWeight.Bold)
                 Text("برای انتقال محلی، هر دو گوشی باید در یک شبکه باشند یا از Wi-Fi Direct استفاده کنند.", color = Muted, fontSize = 12.sp)
                 TextButton(onClick = onHelp) { Text("راهنمای اتصال") }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
                 Text("پروفایل گوشی", color = Color.White, fontWeight = FontWeight.Bold)
                 Text("نام نمایشی گوشی برای اتصال و QR", color = Muted, fontSize = 11.sp)
                 Text(profileName, color = Blue, fontWeight = FontWeight.SemiBold)
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("آواتار ShareBox", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("یکی از سه نشان اختصاصی پروفایل را انتخاب کن.", color = Muted, fontSize = 11.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(
-                        Triple("nova", R.drawable.sharebox_avatar_nova, "Nova"),
-                        Triple("orbit", R.drawable.sharebox_avatar_orbit, "Orbit"),
-                        Triple("spark", R.drawable.sharebox_avatar_spark, "Spark")
-                    ).forEach { item ->
-                        val active = avatar == item.first
-                        Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                                .background(if (active) Purple.copy(alpha = 0.22f) else Panel2)
-                                .border(if (active) 1.5.dp else 1.dp, if (active) Purple else Color.Transparent, RoundedCornerShape(14.dp))
-                                .clickable { onAvatar(item.first) }.padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Image(
-                                painter = painterResource(item.second), contentDescription = "ShareBox ${item.third}",
-                                modifier = Modifier.size(72.dp)
-                            )
-                            Text(item.third, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+            Row(Modifier.fillMaxWidth().clickable { avatarPickerOpen = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(avatarDrawable(avatar)), contentDescription = "آواتار انتخاب‌شده", modifier = Modifier.size(52.dp).clip(CircleShape))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("آواتار ShareBox", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("برای دیدن و انتخاب ۱۲ آواتار لمس کن", color = Muted, fontSize = 11.sp)
                 }
+                Icon(Icons.Default.ChevronRight, null, tint = Purple)
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("زبان برنامه", color = Color.White, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth().clickable(onClick = onLanguage).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("تغییر زبان", color = Color.White, modifier = Modifier.weight(1f))
-                    Text(languageLabel, color = Blue)
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Default.ChevronRight, null, tint = Muted)
-                }
+            Row(Modifier.fillMaxWidth().clickable(onClick = onLanguage).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("زبان برنامه", color = Color.White, modifier = Modifier.weight(1f))
+                Text(languageLabel, color = Blue)
+                Spacer(Modifier.width(6.dp)); Icon(Icons.Default.ChevronRight, null, tint = Muted)
             }
         }
         Spacer(Modifier.weight(1f))
-        // Minimal creator signature: settings footer only; no About section or extra label.
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                painter = painterResource(R.drawable.javadi_logo),
-                contentDescription = "JAVADI logo",
-                modifier = Modifier.size(width = 116.dp, height = 88.dp),
-                contentScale = ContentScale.Fit
-            )
-            Spacer(Modifier.height(2.dp))
-            MaterialText(
-                text = "J A V A D I",
-                color = Color(0xFFD8D1E8).copy(alpha = 0.78f),
-                style = TextStyle(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 2.4.sp,
-                    textAlign = TextAlign.Center
-                )
-            )
-            Spacer(Modifier.height(4.dp))
-            Box(
-                Modifier.width(54.dp).height(1.dp)
-                    .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF9B8BBF), Color.Transparent)))
-            )
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painter = painterResource(R.drawable.javadi_logo), contentDescription = "JAVADI logo", modifier = Modifier.size(width = 84.dp, height = 58.dp), contentScale = ContentScale.Fit)
+            Text("J A V A D I", color = Color(0xFFD8D1E8), style = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Light, letterSpacing = 2.4.sp, textAlign = TextAlign.Center))
+            Spacer(Modifier.height(3.dp))
+            Box(Modifier.width(54.dp).height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF9B8BBF), Color.Transparent))))
         }
     }
+    if (avatarPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { avatarPickerOpen = false },
+            title = { Text("انتخاب آواتار", color = Color.White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val ids = listOf("nova", "orbit", "fox", "kitten", "owl", "panda", "penguin", "bunny", "dragon", "koala", "raccoon", "star")
+                    ids.chunked(3).forEach { line ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            line.forEach { id ->
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (avatar == id) Purple.copy(alpha = 0.25f) else Panel2).border(if (avatar == id) 2.dp else 1.dp, if (avatar == id) Purple else Color.Transparent, RoundedCornerShape(10.dp)).clickable { onAvatar(id); avatarPickerOpen = false }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Image(painterResource(avatarDrawable(id)), contentDescription = id, modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f))
+                                    Text(id.replaceFirstChar { it.uppercase() }, color = Color.White, fontSize = 10.sp, maxLines = 1)
+                                }
+                            }
+                            repeat(3 - line.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { avatarPickerOpen = false }) { Text("بستن") } },
+            containerColor = Panel
+        )
+    }
 }
-
 
 @Composable
 private fun LanguagePage(
