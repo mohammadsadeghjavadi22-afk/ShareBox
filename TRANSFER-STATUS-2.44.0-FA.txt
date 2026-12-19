@@ -1,0 +1,14 @@
+ShareBox 2.44.0 - Source change report
+
+Implemented in source:
+- UDP discovery packets now include the sender's selected avatar ID as well as device name and ID.
+- Received avatar IDs are validated against the built-in avatar set before being accepted.
+- Nearby list items can render the received avatar instead of always rendering the Nova image.
+- Nearby search now runs native Wi-Fi Direct discovery and a parallel UDP profile-announcement channel. UDP is metadata only; it does not carry file data.
+- The existing QR connection path remains a separate Wi-Fi Direct + authenticated TCP invitation/transfer path. Bluetooth is deliberately not inserted into QR setup because it adds a second radio handshake and is not the fastest reliable Android bulk-transfer path.
+- QR invitation protocol already exchanges profile avatar IDs during the TCP invitation/acceptance handshake.
+
+Known limits:
+- UDP profile announcements are visible only when the phones share a local network on which broadcast packets are delivered. Wi-Fi Direct peer discovery itself does not expose custom avatar metadata before a connection is established; P2P-only peers without LAN announcements still show the default avatar in the nearby list.
+- Android vendor behavior, permissions, and Wi-Fi Direct negotiation vary. This source has not been built with Gradle/Android SDK in this environment and has not been tested on two physical phones.
+- This is a source ZIP, not an APK. Do not treat it as a verified build or tested transfer.

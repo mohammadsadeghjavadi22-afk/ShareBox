@@ -173,7 +173,7 @@ private data class PickedFile(val uri: Uri, val name: String, val size: Long)
 private data class InstalledApp(val label: String, val packageName: String, val sourcePaths: List<String>)
 private data class ReceivedFile(val uri: Uri, val name: String, val size: Long, val mime: String)
 private data class PendingTransfer(val id: String, val name: String, val received: Long, val total: Long)
-private data class NearbyDevice(val endpointId: String, val name: String)
+private data class NearbyDevice(val endpointId: String, val name: String, val avatarId: String = "nova")
 private const val NSD_SERVICE_TYPE = "_sharebox._tcp."
 
 private val LocalShareBoxLanguage = staticCompositionLocalOf { "fa" }
@@ -532,7 +532,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     scope.launch(Dispatchers.Main) {
                         val key = "udp:${peer.address.hostAddress}"
                         udpEndpointByDeviceId[peer.deviceId] = key
-                        val item = NearbyDevice(key, peer.deviceName)
+                        val item = NearbyDevice(key, peer.deviceName, peer.avatarId)
                         val index = nearbyDevices.indexOfFirst { it.endpointId == key }
                         if (index < 0) nearbyDevices.add(item) else nearbyDevices[index] = item
                     }
@@ -915,7 +915,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         WifiDirectController(context,
             onPeers = { peers ->
                 wifiDirectPeers.clear(); wifiDirectPeers.addAll(peers)
-                nearbyDevices.clear()
+                // Keep UDP profile announcements alongside native Wi-Fi Direct peers.
+                nearbyDevices.removeAll { it.endpointId.startsWith("p2p:") }
                 nearbyDevices.addAll(peers.map { NearbyDevice("p2p:${it.deviceAddress}", it.deviceName.ifBlank { "گوشی نزدیک" }) })
             },
             onConnection = { info ->
@@ -967,10 +968,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         NearbyConnectionsController(context, context.packageName, object : NearbyConnectionsController.Callbacks {
             override fun onStatus(message: String) { status = message }
             override fun onEndpointFound(endpointId: String, name: String) {
-                if (nearbyDevices.none { it.endpointId == endpointId }) nearbyDevices.add(NearbyDevice(endpointId, name))
+                if (nearbyDevices.none { it.endpointId == endpointId }) nearbyDevices.add(NearbyDevice(endpointId, name, nearbyDevices.firstOrNull { it.endpointId == endpointId }?.avatarId ?: "nova"))
                 else {
                     val index = nearbyDevices.indexOfFirst { it.endpointId == endpointId }
-                    if (index >= 0) nearbyDevices[index] = NearbyDevice(endpointId, name)
+                    if (index >= 0) nearbyDevices[index] = NearbyDevice(endpointId, name, nearbyDevices.firstOrNull { it.endpointId == endpointId }?.avatarId ?: "nova")
                 }
             }
             override fun onEndpointLost(endpointId: String) { nearbyDevices.removeAll { it.endpointId == endpointId } }
@@ -1068,12 +1069,18 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     }
 
     fun startNearbyDiscovery() {
-        // The nearby-phone option is Wi-Fi Direct peer discovery only.
-        // Google Nearby and UDP discovery are intentionally not started here.
+        // Native Wi-Fi Direct remains the direct-connect path. UDP is a small
+        // parallel profile announcement channel for devices already on the same LAN;
+        // it carries identity/avatar only, never file payloads.
         nearbyController.stopAll()
         udpDiscoveryController.stop()
         udpEndpointByDeviceId.clear()
         nearbyDevices.clear()
+        udpDiscoveryController.start(
+            deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().ifBlank { "sharebox-${Build.MODEL.hashCode()}" },
+            deviceName = deviceProfile,
+            avatarId = selectedAvatar
+        )
         discoverWifiDirect()
     }
 
@@ -1245,7 +1252,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         udpDiscoveryController.stop()
                         udpDiscoveryController.start(
                             deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().ifBlank { "sharebox-${Build.MODEL.hashCode()}" },
-                            deviceName = deviceProfile
+                            deviceName = deviceProfile,
+                            avatarId = selectedAvatar
                         )
                         hotspotStarting = false
                         status = if (senderQrIp.isBlank()) "هات‌اسپات فعال شد؛ گوشی فرستنده را به شبکه وصل کن و جست‌وجوی گوشی‌های نزدیک را بزن. اگر دستگاه پیدا نشد، بررسی شبکه لازم است." else "هات‌اسپات فعال شد؛ گوشی فرستنده را به شبکه وصل کن و در گوشی فرستنده جست‌وجوی گوشی‌های نزدیک را بزن."
@@ -2127,18 +2135,23 @@ private fun NearbySearchPage(
             }
         } else {
             Text("گوشی مقصد را لمس کن تا اتصال مستقیم شروع شود:", color = Muted, fontSize = 12.sp)
-            peers.forEach { device ->
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { onConnect(device) }) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val avatarRes = R.drawable.sharebox_avatar_nova
-                        Image(painter = painterResource(avatarRes), contentDescription = "آواتار ${device.name}",
-                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onAvatarClick("nova") })
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text("پیداشده با Wi‑Fi Direct؛ لمس برای اتصال", color = Muted, fontSize = 11.sp)
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 18.dp)
+            ) {
+                items(peers, key = { it.endpointId }) { device ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { onConnect(device) }) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Image(painter = painterResource(avatarDrawable(device.avatarId)), contentDescription = "آواتار ${device.name}",
+                                modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onAvatarClick(device.avatarId) })
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("پیداشده با Wi‑Fi Direct؛ لمس برای اتصال", color = Muted, fontSize = 11.sp)
+                            }
+                            Text("اتصال", color = Blue, fontWeight = FontWeight.Bold)
                         }
-                        Text("انتخاب", color = Blue, fontWeight = FontWeight.Bold)
                     }
                 }
             }

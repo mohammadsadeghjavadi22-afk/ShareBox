@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 54
-        versionName = "2.43.8-wifi-direct-flow-fix"
+        versionCode = 56
+        versionName = "2.44.0-remote-avatar-qr-wifi-direct"
     }
     buildFeatures { compose = true }
     compileOptions {

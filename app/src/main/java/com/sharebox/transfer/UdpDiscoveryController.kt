@@ -34,7 +34,7 @@ class UdpDiscoveryController(
         fun onError(message: String)
     }
 
-    data class Peer(val deviceId: String, val deviceName: String, val address: InetAddress, val servicePort: Int, val lastSeenMs: Long)
+    data class Peer(val deviceId: String, val deviceName: String, val avatarId: String, val address: InetAddress, val servicePort: Int, val lastSeenMs: Long)
 
     private val appContext = context.applicationContext
     private val wifi = appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -47,9 +47,10 @@ class UdpDiscoveryController(
     @Volatile private var running = false
     private var localId = ""
     private var localName = "ShareBox"
+    private var localAvatarId = "nova"
 
     @Synchronized
-    fun start(deviceId: String, deviceName: String) {
+    fun start(deviceId: String, deviceName: String, avatarId: String = "nova") {
         if (running) return
         require(deviceId.isNotBlank()) { "deviceId must not be blank" }
         require(servicePort in 1..65535 && discoveryPort in 1..65535)
@@ -98,10 +99,11 @@ class UdpDiscoveryController(
                 val id = json.optString("id")
                 val port = json.optInt("port", -1)
                 val name = json.optString("name", "ShareBox")
+                val avatar = json.optString("avatar", "nova").takeIf { it in VALID_AVATARS } ?: "nova"
                 if (id.isBlank() || id == localId || port !in 1..65535) continue
-                val peer = Peer(id.take(96), name.take(64), packet.address, port, System.currentTimeMillis())
+                val peer = Peer(id.take(96), name.take(64), avatar, packet.address, port, System.currentTimeMillis())
                 val previous = peers.put(id, peer)
-                if (previous == null || previous.address != peer.address || previous.servicePort != peer.servicePort) {
+                if (previous == null || previous.address != peer.address || previous.servicePort != peer.servicePort || previous.deviceName != peer.deviceName || previous.avatarId != peer.avatarId) {
                     listener.onPeerFound(peer)
                 }
             } catch (_: java.net.SocketTimeoutException) {
@@ -121,6 +123,7 @@ class UdpDiscoveryController(
                 put("kind", "sharebox-discovery-v1")
                 put("id", localId)
                 put("name", localName)
+                put("avatar", localAvatarId)
                 put("port", servicePort)
                 put("time", System.currentTimeMillis())
             }.toString().toByteArray(Charsets.UTF_8)
@@ -151,5 +154,6 @@ class UdpDiscoveryController(
         const val DEFAULT_DISCOVERY_PORT = 45871
         private const val MAX_PACKET_BYTES = 1200
         private const val PEER_TTL_MS = 5000L
+        private val VALID_AVATARS = setOf("nova", "orbit", "fox", "kitten", "owl", "panda", "penguin", "bunny", "dragon", "koala", "raccoon", "star", "spark")
     }
 }
