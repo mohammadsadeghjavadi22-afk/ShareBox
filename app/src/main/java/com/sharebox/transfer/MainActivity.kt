@@ -1051,6 +1051,23 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         )
         else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
+    var wifiPermissionPurpose by remember { mutableStateOf("discover") }
+    val wifiPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result.values.all { it }) {
+            when (wifiPermissionPurpose) {
+                "receiver" -> wifiDirectController.createReceiverGroup()
+                else -> wifiDirectController.discover()
+            }
+        } else status = "مجوز لازم برای Wi-Fi Direct داده نشد."
+    }
+    fun discoverWifiDirect() {
+        wifiDirectPeers.clear()
+        wifiPermissionPurpose = "discover"
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) wifiDirectController.discover()
+        else wifiPermissionLauncher.launch(arrayOf(permission))
+    }
+
     fun startNearbyDiscovery() {
         // The nearby-phone option is Wi-Fi Direct peer discovery only.
         // Google Nearby and UDP discovery are intentionally not started here.
@@ -1109,22 +1126,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         }
     }
 
-    var wifiPermissionPurpose by remember { mutableStateOf("discover") }
-    val wifiPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result.values.all { it }) {
-            when (wifiPermissionPurpose) {
-                "receiver" -> wifiDirectController.createReceiverGroup()
-                else -> wifiDirectController.discover()
-            }
-        } else status = "مجوز لازم برای Wi-Fi Direct داده نشد."
-    }
-    fun discoverWifiDirect() {
-        wifiDirectPeers.clear()
-        wifiPermissionPurpose = "discover"
-        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) wifiDirectController.discover()
-        else wifiPermissionLauncher.launch(arrayOf(permission))
-    }
     val nsdManager = remember(context) { context.getSystemService(Context.NSD_SERVICE) as NsdManager }
 
     DisposableEffect(wifiDirectController) {
@@ -1546,6 +1547,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 13 -> NearbySearchPage(
                     Modifier.padding(padding), nearbyDevices.toList(), status, selectedSenderName,
                     onRefresh = { startNearbyDiscovery() },
+                    onAvatarClick = { avatarId -> enlargedAvatar = avatarId },
                     onConnect = { device ->
                         val address = device.endpointId.removePrefix("p2p:")
                         val target = wifiDirectPeers.firstOrNull { it.deviceAddress.equals(address, ignoreCase = true) }
@@ -2104,7 +2106,8 @@ private fun HotspotReceiverPage(
 @Composable
 private fun NearbySearchPage(
     modifier: Modifier, peers: List<NearbyDevice>, status: String, selectedName: String,
-    onRefresh: () -> Unit, onConnect: (NearbyDevice) -> Unit, onBack: () -> Unit
+    onRefresh: () -> Unit, onAvatarClick: (String) -> Unit,
+    onConnect: (NearbyDevice) -> Unit, onBack: () -> Unit
 ) {
     Column(modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2140,11 +2143,11 @@ private fun NearbySearchPage(
                             else -> R.drawable.sharebox_avatar_spark
                         }
                         Image(painter = painterResource(avatarRes), contentDescription = "آواتار ${device.name}",
-                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable { enlargedAvatar = when (avatarRes) {
+                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onAvatarClick(when (avatarRes) {
                                 R.drawable.sharebox_avatar_nova -> "nova"
                                 R.drawable.sharebox_avatar_orbit -> "orbit"
                                 else -> "spark"
-                            } })
+                            }) })
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(device.name.ifBlank { "گوشی ناشناس" }, color = Color.White, fontWeight = FontWeight.Bold)
