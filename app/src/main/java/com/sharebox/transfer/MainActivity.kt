@@ -503,6 +503,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var receiverTransferStarted by remember { mutableStateOf(false) }
     var pendingNearbyInvite by remember { mutableStateOf(false) }
     var invitationServerSocket by remember { mutableStateOf<ServerSocket?>(null) }
+    var invitationServerGeneration by remember { mutableStateOf(0) }
     var incomingInviteSender by remember { mutableStateOf("") }
     var incomingInviteAvatar by remember { mutableStateOf("nova") }
     var remotePeerAvatar by remember { mutableStateOf("nova") }
@@ -656,13 +657,43 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     // Receiver confirms each incoming transfer request before the sender gets the session PIN.
     fun launchReceiverInviteServer(sessionPin: String) {
         if (invitationServerSocket?.isClosed == false) return
+        // Every receiver start owns a unique generation. A previous listener can
+        // finish asynchronously after its socket is closed; it must not clear the
+        // socket/state belonging to a newer QR session.
+        val sessionGeneration = invitationServerGeneration
         TransferRuntime.scope.launch(Dispatchers.IO) {
             var inviteServer: ServerSocket? = null
             try {
-                inviteServer = ServerSocket(INVITE_PORT)
-                invitationServerSocket = inviteServer
-                while (!inviteServer.isClosed) {
-                    val inviteSocket = inviteServer.accept()
+                // A just-cancelled listener may still be releasing the port. Retry
+                // briefly rather than failing the new QR session on that hand-off.
+                repeat(20) {
+                    if (inviteServer == null) {
+                        val candidate = ServerSocket()
+                        try {
+                            candidate.reuseAddress = true
+                            candidate.bind(java.net.InetSocketAddress(INVITE_PORT))
+                            inviteServer = candidate
+                        } catch (e: Exception) {
+                            try { candidate.close() } catch (_: Exception) {}
+                            if (it == 19) throw e
+                            delay(100)
+                        }
+                    }
+                }
+                val boundServer = inviteServer
+                    ?: throw java.net.BindException("سرویس دعوت QR نتوانست پورت را آزاد کند")
+                val isCurrentSession = withContext(Dispatchers.Main) {
+                    if (sessionGeneration == invitationServerGeneration) {
+                        invitationServerSocket = boundServer
+                        true
+                    } else false
+                }
+                if (!isCurrentSession) {
+                    boundServer.close()
+                    return@launch
+                }
+                while (!boundServer.isClosed) {
+                    val inviteSocket = boundServer.accept()
                     try {
                         inviteSocket.soTimeout = 90000
                         val input = DataInputStream(inviteSocket.getInputStream())
@@ -714,7 +745,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 withContext(Dispatchers.Main) { status = "سرویس دعوت‌نامه آماده نشد: ${e.message ?: "خطای شبکه"}" }
             } finally {
                 try { inviteServer?.close() } catch (_: Exception) {}
-                invitationServerSocket = null
+                withContext(Dispatchers.Main) {
+                    if (sessionGeneration == invitationServerGeneration &&
+                        (inviteServer == null || invitationServerSocket === inviteServer)) {
+                        invitationServerSocket = null
+                    }
+                }
             }
         }
     }
@@ -1185,13 +1221,39 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch(Dispatchers.IO) {
-            val picked = uris.map { uri ->
-                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
-                PickedFile(uri, displayName(context, uri), fileSize(context, uri))
+            var inaccessible = 0
+            val picked = uris.mapNotNull { uri ->
+                try {
+                    // ACTION_OPEN_DOCUMENT normally grants a persistable read permission.
+                    // Some OEM/cloud providers reject persistence; keep the temporary grant
+                    // if the URI is still readable instead of silently adding a broken item.
+                    try {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: SecurityException) { }
+                    val readable = context.contentResolver.openInputStream(uri)
+                    if (readable == null) {
+                        inaccessible++
+                        null
+                    } else {
+                        readable.close()
+                        PickedFile(uri, displayName(context, uri), fileSize(context, uri))
+                    }
+                } catch (_: Exception) {
+                    inaccessible++
+                    null
+                }
             }
             withContext(Dispatchers.Main) {
-                files = (files + picked).distinctBy { it.uri.toString() }.take(100)
-                status = if (picked.isEmpty()) "انتخاب فایل لغو شد." else "${picked.size} فایل به صف ارسال اضافه شد؛ مجموع ${files.size} فایل."
+                val uniquePicked = picked.distinctBy { it.uri.toString() }
+                files = (files + uniquePicked).distinctBy { it.uri.toString() }.take(100)
+                status = when {
+                    uris.isEmpty() -> "انتخاب فایل لغو شد."
+                    uniquePicked.isEmpty() -> "فایل‌های انتخاب‌شده قابل‌خواندن نیستند؛ دوباره از برنامهٔ Files انتخاب کن."
+                    inaccessible > 0 -> "${uniquePicked.size} فایل به صف اضافه شد؛ $inaccessible مورد قابل‌خواندن نبود."
+                    else -> "${uniquePicked.size} فایل به صف ارسال اضافه شد؛ مجموع ${files.size} فایل."
+                }
             }
         }
     }
@@ -1209,6 +1271,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         receiverHostMode = true
         receiverNearbyMode = false
         receiverOn = true
+        invitationServerGeneration += 1
         try { invitationServerSocket?.close() } catch (_: Exception) {}
         invitationServerSocket = null
         senderQrPin = newPin()
@@ -1264,6 +1327,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     }
                     override fun onFailed(reason: String) {
                         udpDiscoveryController.stop()
+                        invitationServerGeneration += 1
                         try { invitationServerSocket?.close() } catch (_: Exception) {}
                         invitationServerSocket = null
                         try { senderServer?.close() } catch (_: Exception) {}
@@ -1540,6 +1604,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                         udpDiscoveryController.stop()
                         hotspotSsid = ""; hotspotPassword = ""; hotspotStarting = false
                         receiverOn = false; senderWaiting = false
+                        invitationServerGeneration += 1
                         try { invitationServerSocket?.close() } catch (_: Exception) {}
                         invitationServerSocket = null
                         try { senderServer?.close() } catch (_: Exception) {}

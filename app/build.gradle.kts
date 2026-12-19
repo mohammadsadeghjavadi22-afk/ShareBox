@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 56
-        versionName = "2.44.0-remote-avatar-qr-wifi-direct"
+        versionCode = 57
+        versionName = "2.45.0-qr-session-picker-hardening"
     }
     buildFeatures { compose = true }
     compileOptions {
