@@ -208,7 +208,7 @@ private val shareBoxTranslations = mapOf(
         "اسکن این کد با گوشی فرستنده" to "Scan this code with the sending phone",
         "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. پس از اتصال، درخواست فرستنده را تأیید کن تا دریافت آغاز شود." to "Keep this page open and show the QR code to the sender. After connection, approve the sender request to begin receiving.",
         "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "Enabling reception automatically creates a connection QR code.",
-        "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
+        "این QR فقط برای اتصال مستقیم Wi‑Fi Direct است." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
         "شبکه محلی آماده است" to "Local network is ready", "دریافت خاموش است" to "Receiving is off", "آماده دریافت" to "Ready to receive",
         "فعال‌کردن دریافت و ساخت QR" to "Enable receiving and create QR", "توقف دریافت" to "Stop receiving",
         "پیشرفت انتقال" to "Transfer progress", "حجم انتقال‌یافته" to "Transferred", "انتقال کامل شد" to "Transfer complete",
@@ -245,7 +245,7 @@ private val shareBoxTranslations = mapOf(
         "در حال دریافت فایل‌ها..." to "Receiving files...",
         "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. پس از اتصال، درخواست فرستنده را تأیید کن تا دریافت آغاز شود." to "Keep this page open and show the QR code to the sender. After connection, approve the sender request to begin receiving.",
         "اسکن این کد با گوشی فرستنده" to "Scan this code with the sender phone",
-        "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
+        "این QR فقط برای اتصال مستقیم Wi‑Fi Direct است." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
         "شبکه محلی آماده است" to "Local network is ready",
         "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "Enabling receiving automatically creates a connection QR code.",
         "اتصال دستگاه‌ها" to "Connect devices",
@@ -369,7 +369,7 @@ private val shareBoxTranslations = mapOf(
         "در حال دریافت فایل‌ها..." to "جارٍ استقبال الملفات...",
         "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. پس از اتصال، درخواست فرستنده را تأیید کن تا دریافت آغاز شود." to "اترك هذه الصفحة مفتوحة واعرض رمز QR للمرسل. يبدأ استقبال الملفات تلقائيًا عند تفعيل الاستقبال.",
         "اسکن این کد با گوشی فرستنده" to "امسح هذا الرمز بهاتف الإرسال",
-        "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "يمكنك استخدام شبكة Wi-Fi مشتركة أو نقطة اتصال أو اتصال Wi-Fi Direct مباشر.",
+        "این QR فقط برای اتصال مستقیم Wi‑Fi Direct است." to "يمكنك استخدام شبكة Wi-Fi مشتركة أو نقطة اتصال أو اتصال Wi-Fi Direct مباشر.",
         "شبکه محلی آماده است" to "الشبكة المحلية جاهزة",
         "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "عند تفعيل الاستقبال يتم إنشاء رمز QR للاتصال تلقائيًا.",
         "اتصال دستگاه‌ها" to "اتصال الأجهزة",
@@ -664,7 +664,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 while (!inviteServer.isClosed) {
                     val inviteSocket = inviteServer.accept()
                     try {
-                        inviteSocket.soTimeout = 30000
+                        inviteSocket.soTimeout = 90000
                         val input = DataInputStream(inviteSocket.getInputStream())
                         val output = DataOutputStream(inviteSocket.getOutputStream())
                         if (input.readInt() != INVITE_MAGIC) throw SecurityException("درخواست اتصال نامعتبر است")
@@ -689,7 +689,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             incomingInviteDecision = decision
                             status = "درخواست ارسال از $senderName دریافت شد؛ منتظر تأیید گیرنده هستیم."
                         }
-                        val accepted = withTimeoutOrNull(60_000) { decision.await() } ?: false
+                        val accepted = withTimeoutOrNull(90_000) { decision.await() } ?: false
                         withContext(Dispatchers.Main) {
                             if (incomingInviteDecision === decision) {
                                 incomingInviteDecision = null
@@ -768,22 +768,22 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 val chosen = withContext(Dispatchers.Main) { files.toList() }
                 if (chosen.isEmpty()) throw IllegalStateException("فایل یا بسته برنامه‌ای برای ارسال آماده نیست.")
                 var lastInviteError: Exception? = null
-                repeat(16) {
+                repeat(24) {
                     if (socket == null) {
                         val attempt = Socket()
                         try {
                             if (useWifiDirect) bindToWifiDirectNetwork(context, attempt, host)
-                            attempt.connect(java.net.InetSocketAddress(host, INVITE_PORT), 2500)
+                            attempt.connect(java.net.InetSocketAddress(host, INVITE_PORT), 1800)
                             socket = attempt
                         } catch (e: Exception) {
                             lastInviteError = e
                             try { attempt.close() } catch (_: Exception) {}
-                            delay(350)
+                            delay(500)
                         }
                     }
                 }
                 val inviteSocket = socket ?: throw (lastInviteError ?: java.net.ConnectException("سرویس درخواست گیرنده آماده نیست"))
-                inviteSocket.soTimeout = 30000
+                inviteSocket.soTimeout = 90000
                 val output = DataOutputStream(inviteSocket.getOutputStream())
                 val input = DataInputStream(inviteSocket.getInputStream())
                 output.writeInt(INVITE_MAGIC)
@@ -1081,10 +1081,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     // vendors do not reliably emit PEERS_CHANGED after the first discovery call.
     LaunchedEffect(pendingDirectPin, pendingDirectConnectRequested) {
         if (pendingDirectPin.length == 6 && !pendingDirectConnectRequested) {
-            repeat(20) {
+            repeat(30) {
                 if (pendingDirectConnectRequested || pendingDirectPin.length != 6) return@LaunchedEffect
                 wifiDirectController.refreshPeers()
-                delay(1200)
+                delay(500)
             }
             if (!pendingDirectConnectRequested && pendingDirectPin.length == 6) {
                 status = "گوشی در QR خوانده شد، اما Wi-Fi Direct هنوز آن را پیدا نکرده است. Wi-Fi هر دو گوشی را روشن کن و دوباره تلاش کن."
@@ -1116,11 +1116,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 selectedSenderName = match.deviceName.ifBlank { "گوشی ShareBox" }
                 wifiDirectController.connect(match)
             } else if (wifiDirectPeers.size > 1) {
-                // Do not guess between multiple nearby phones when QR identity data is stale.
-                // Let the user select the intended receiver; the scanned PIN is retained.
-                pendingDirectConnectRequested = true
-                status = "چند گوشی پیدا شد؛ گوشی‌ای را که QR آن را اسکن کردی انتخاب کن."
-                tab = 13
+                // QR mode must not fall back to the manual nearby-device picker.
+                // Keep discovery active until the peer matching the QR identity appears.
+                status = "چند گوشی نزدیک پیدا شده‌اند؛ در حال پیدا کردن گوشیِ مطابق QR..."
             }
         }
     }
@@ -1997,7 +1995,7 @@ private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin
                     Spacer(Modifier.height(10.dp))
                     Text("اسکن این کد با گوشی فرستنده", color = Color(0xFF9BE7B0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
-                    Text("می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی.", color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
+                    Text("این QR فقط برای اتصال مستقیم Wi‑Fi Direct است.", color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
                     if (ip.isNotBlank()) Text("شبکه محلی آماده است", color = Blue, fontSize = 11.sp)
                 } else {
                     Text("با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)

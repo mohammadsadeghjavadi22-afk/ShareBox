@@ -13,6 +13,7 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.location.LocationManager
 import android.os.Build
 import android.os.Looper
+import android.os.Handler
 import androidx.core.content.ContextCompat
 
 /** Real Android Wi-Fi Direct peer discovery/group control. Transfer still uses the app's TCP protocol. */
@@ -28,6 +29,7 @@ class WifiDirectController(
         onStatus("ارتباط Wi-Fi Direct با سیستم قطع شد؛ دوباره جست‌وجو کن.")
     }
     private var registered = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -125,7 +127,30 @@ class WifiDirectController(
                 // Ask for the current state as soon as the connect request is accepted.
                 manager.requestConnectionInfo(channel) { info -> onConnection(info) }
             }
-            override fun onFailure(reason: Int) { onStatus("اتصال Wi-Fi Direct ناموفق بود (کد $reason).") }
+            override fun onFailure(reason: Int) {
+                val message = when (reason) {
+                    WifiP2pManager.BUSY -> "Wi-Fi Direct مشغول است؛ یک بار دیگر اتصال را امتحان می‌کنیم..."
+                    WifiP2pManager.ERROR -> "خطای داخلی Wi-Fi Direct؛ دوباره تلاش می‌کنیم..."
+                    WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی از Wi-Fi Direct پشتیبانی نمی‌کند."
+                    else -> "اتصال Wi-Fi Direct ناموفق بود (کد $reason)."
+                }
+                onStatus(message)
+                if (reason == WifiP2pManager.BUSY || reason == WifiP2pManager.ERROR) {
+                    mainHandler.postDelayed({
+                        try {
+                            manager.connect(channel, config, object : WifiP2pManager.ActionListener {
+                                override fun onSuccess() {
+                                    onStatus("درخواست اتصال دوباره ارسال شد؛ در حال اتصال...")
+                                    manager.requestConnectionInfo(channel) { info -> onConnection(info) }
+                                }
+                                override fun onFailure(retryReason: Int) {
+                                    onStatus("اتصال خودکار انجام نشد (کد $retryReason). دوباره جست‌وجو کن.")
+                                }
+                            })
+                        } catch (_: Exception) { onStatus("اتصال خودکار انجام نشد؛ دوباره جست‌وجو کن.") }
+                    }, 900L)
+                }
+            }
         })
     }
 

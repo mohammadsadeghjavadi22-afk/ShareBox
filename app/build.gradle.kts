@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53
-        versionName = "2.43.7-text-call-fix"
+        versionCode = 54
+        versionName = "2.43.8-wifi-direct-flow-fix"
     }
     buildFeatures { compose = true }
     compileOptions {
