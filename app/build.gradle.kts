@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "2.37-single-pass-transfer"
+        versionCode = 38
+        versionName = "2.37.3-connection-flow-fix"
     }
     buildFeatures { compose = true }
     compileOptions {

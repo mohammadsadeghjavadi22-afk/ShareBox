@@ -206,7 +206,7 @@ private val shareBoxTranslations = mapOf(
         "کد اتصال: " to "Connection code: ", "آماده دریافت فایل و برنامه" to "Ready to receive files and apps",
         "این QR برای اتصال گوشی فرستنده است؛ پس از اتصال، دریافت فایل‌ها آغاز می‌شود." to "This QR connects the sending phone. File reception starts after connection.",
         "اسکن این کد با گوشی فرستنده" to "Scan this code with the sending phone",
-        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند." to "Keep this page open and show the QR code to the sender. Incoming transfers start automatically when receiving is enabled.",
+        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. پس از اتصال، درخواست فرستنده را تأیید کن تا دریافت آغاز شود." to "Keep this page open and show the QR code to the sender. After connection, approve the sender request to begin receiving.",
         "با فعال‌کردن دریافت، QR اتصال به‌صورت خودکار ساخته می‌شود." to "Enabling reception automatically creates a connection QR code.",
         "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
         "شبکه محلی آماده است" to "Local network is ready", "دریافت خاموش است" to "Receiving is off", "آماده دریافت" to "Ready to receive",
@@ -243,7 +243,7 @@ private val shareBoxTranslations = mapOf(
         "اتصال امن محلی آماده است" to "Secure local connection is ready",
         "اسکن QR گوشی دریافت‌کننده" to "Scan receiver QR",
         "در حال دریافت فایل‌ها..." to "Receiving files...",
-        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند." to "Keep this page open and show the QR code to the sender. Incoming transfers start automatically when receiving is enabled.",
+        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. پس از اتصال، درخواست فرستنده را تأیید کن تا دریافت آغاز شود." to "Keep this page open and show the QR code to the sender. After connection, approve the sender request to begin receiving.",
         "اسکن این کد با گوشی فرستنده" to "Scan this code with the sender phone",
         "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "You can use shared Wi-Fi, a hotspot, or a direct Wi-Fi Direct connection.",
         "شبکه محلی آماده است" to "Local network is ready",
@@ -367,7 +367,7 @@ private val shareBoxTranslations = mapOf(
         "اتصال امن محلی آماده است" to "الاتصال المحلي الآمن جاهز",
         "اسکن QR گوشی دریافت‌کننده" to "امسح رمز QR لهاتف الاستقبال",
         "در حال دریافت فایل‌ها..." to "جارٍ استقبال الملفات...",
-        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند." to "اترك هذه الصفحة مفتوحة واعرض رمز QR للمرسل. يبدأ استقبال الملفات تلقائيًا عند تفعيل الاستقبال.",
+        "برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. پس از اتصال، درخواست فرستنده را تأیید کن تا دریافت آغاز شود." to "اترك هذه الصفحة مفتوحة واعرض رمز QR للمرسل. يبدأ استقبال الملفات تلقائيًا عند تفعيل الاستقبال.",
         "اسکن این کد با گوشی فرستنده" to "امسح هذا الرمز بهاتف الإرسال",
         "می‌توانی از Wi‑Fi مشترک، هات‌اسپات یا اتصال مستقیم Wi‑Fi Direct استفاده کنی." to "يمكنك استخدام شبكة Wi-Fi مشتركة أو نقطة اتصال أو اتصال Wi-Fi Direct مباشر.",
         "شبکه محلی آماده است" to "الشبكة المحلية جاهزة",
@@ -500,6 +500,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var receiverTransferStarted by remember { mutableStateOf(false) }
     var pendingNearbyInvite by remember { mutableStateOf(false) }
     var invitationServerSocket by remember { mutableStateOf<ServerSocket?>(null) }
+    var incomingInviteSender by remember { mutableStateOf("") }
+    var incomingInviteDetails by remember { mutableStateOf("") }
+    var incomingInviteDecision by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     val activeSendSocket = TransferRuntime.activeSendSocket
     val activeReceiveSocket = TransferRuntime.activeReceiveSocket
     var history by remember { mutableStateOf(loadHistory(context)) }
@@ -605,8 +608,7 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
         }
     }
 
-    // A lightweight control socket exchanges the receiver session PIN automatically.
-    // The receiver must first enable receive mode; no extra per-transfer dialog is shown.
+    // Receiver confirms each incoming transfer request before the sender gets the session PIN.
     fun launchReceiverInviteServer(sessionPin: String) {
         if (invitationServerSocket?.isClosed == false) return
         TransferRuntime.scope.launch(Dispatchers.IO) {
@@ -630,13 +632,29 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                             val size = input.readLong().coerceAtLeast(0L)
                             items.add(name to size)
                         }
-                        // Receiver has already explicitly enabled receive mode. Complete the
-                        // lightweight session handshake automatically; do not interrupt with a dialog.
-                        output.writeBoolean(true)
-                        output.writeUTF(sessionPin)
-                        output.flush()
+                        val decision = CompletableDeferred<Boolean>()
                         withContext(Dispatchers.Main) {
-                            status = "$senderName متصل شد؛ دریافت ${items.size} مورد به‌صورت خودکار آغاز می‌شود."
+                            incomingInviteSender = senderName
+                            incomingInviteDetails = items.take(5).joinToString("\n") { (name, size) ->
+                                val mb = size / (1024.0 * 1024.0)
+                                "$name — ${String.format(Locale.US, "%.2f", mb)} MB"
+                            } + if (items.size > 5) "\nو ${items.size - 5} مورد دیگر" else ""
+                            incomingInviteDecision = decision
+                            status = "درخواست ارسال از $senderName دریافت شد؛ منتظر تأیید گیرنده هستیم."
+                        }
+                        val accepted = withTimeoutOrNull(60_000) { decision.await() } ?: false
+                        withContext(Dispatchers.Main) {
+                            if (incomingInviteDecision === decision) {
+                                incomingInviteDecision = null
+                                incomingInviteSender = ""
+                                incomingInviteDetails = ""
+                            }
+                        }
+                        output.writeBoolean(accepted)
+                        if (accepted) output.writeUTF(sessionPin)
+                        output.flush()
+                        if (accepted) withContext(Dispatchers.Main) {
+                            status = "$senderName تأیید شد؛ دریافت ${items.size} مورد آغاز می‌شود."
                         }
                     } catch (e: Exception) {
                         try { inviteSocket.getOutputStream().let { DataOutputStream(it).writeBoolean(false); it.flush() } } catch (_: Exception) {}
@@ -926,6 +944,12 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 pendingDirectConnectRequested = true
                 selectedSenderName = match.deviceName.ifBlank { "گوشی ShareBox" }
                 wifiDirectController.connect(match)
+            } else if (wifiDirectPeers.size > 1) {
+                // Do not guess between multiple nearby phones when QR identity data is stale.
+                // Let the user select the intended receiver; the scanned PIN is retained.
+                pendingDirectConnectRequested = true
+                status = "چند گوشی پیدا شد؛ گوشی‌ای را که QR آن را اسکن کردی انتخاب کن."
+                tab = 13
             }
         }
     }
@@ -1303,6 +1327,24 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 )
             }
         }
+        val inviteDecision = incomingInviteDecision
+        if (inviteDecision != null) {
+            AlertDialog(
+                onDismissRequest = { if (!inviteDecision.isCompleted) inviteDecision.complete(false) },
+                title = { Text("درخواست دریافت فایل") },
+                text = { Text("${incomingInviteSender} می‌خواهد ${incomingInviteDetails}") },
+                confirmButton = {
+                    TextButton(onClick = { if (!inviteDecision.isCompleted) inviteDecision.complete(true) }) {
+                        Text("تأیید دریافت")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { if (!inviteDecision.isCompleted) inviteDecision.complete(false) }) {
+                        Text("رد درخواست")
+                    }
+                }
+            )
+        }
         if (showSplash) {
             ShareBoxSplashScreen()
         }
@@ -1672,7 +1714,7 @@ private fun SendPage(modifier: Modifier, files: List<PickedFile>, ip: String, pi
 private fun ReceivePage(modifier: Modifier, receiverOn: Boolean, ip: String, pin: String, status: String, progress: Float, onToggle: () -> Unit, deviceName: String = Build.MODEL, p2pAddress: String = "") {
     Column(modifier.fillMaxSize().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("دریافت فایل", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
-        Text("برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. با فعال‌کردن دریافت، انتقال‌های ورودی بدون پیام تأیید جداگانه شروع می‌شوند.", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
+        Text("برای دریافت، این صفحه را باز نگه دار و QR را به فرستنده نشان بده. پس از اتصال، درخواست فرستنده را تأیید کن تا دریافت آغاز شود.", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(18.dp))
         Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
