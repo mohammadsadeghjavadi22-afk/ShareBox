@@ -1,0 +1,193 @@
+package com.sharebox.transfer
+
+import android.content.Context
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionsClient
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
+import com.google.android.gms.nearby.connection.DiscoveryOptions
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.Strategy
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Google Nearby Connections transport controller. This is deliberately separate from
+ * WifiDirectController: QR pairing remains Wi-Fi Direct, while the nearby-device flow
+ * uses Google's Nearby Connections API and its own endpoint IDs/session lifecycle.
+ *
+ * File payloads are supported without loading whole files into memory. The app-level
+ * transfer coordinator is responsible for mapping accepted payloads to its transfer
+ * manifest, destination and progress UI.
+ */
+class NearbyConnectionsController(
+    context: Context,
+    private val serviceId: String,
+    private val callbacks: Callbacks
+) {
+    interface Callbacks {
+        fun onStatus(message: String)
+        fun onEndpointFound(endpointId: String, name: String)
+        fun onEndpointLost(endpointId: String)
+        fun onConnectionInitiated(endpointId: String, name: String, authenticationToken: String)
+        fun onConnectionResult(endpointId: String, success: Boolean, message: String)
+        fun onDisconnected(endpointId: String)
+        fun onPayloadReceived(endpointId: String, payload: Payload)
+        fun onPayloadFileCompleted(endpointId: String, file: File)
+        fun onPayloadProgress(endpointId: String, payloadId: Long, bytesTransferred: Long, totalBytes: Long, status: Int)
+    }
+
+    private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val endpointNames = ConcurrentHashMap<String, String>()
+    private val incomingFilePayloads = ConcurrentHashMap<Long, Payload>()
+    @Volatile private var advertising = false
+    @Volatile private var discovering = false
+
+    private val payloadCallback = object : PayloadCallback() {
+        override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            if (payload.type == Payload.Type.FILE) incomingFilePayloads[payload.id] = payload
+            callbacks.onPayloadReceived(endpointId, payload)
+        }
+
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
+            callbacks.onPayloadProgress(
+                endpointId, update.payloadId, update.bytesTransferred,
+                update.totalBytes, update.status
+            )
+            if (update.status == PayloadTransferUpdate.Status.SUCCESS) {
+                val payload = incomingFilePayloads.remove(update.payloadId)
+                val source = try { payload?.asFile()?.asJavaFile() } catch (_: Exception) { null }
+                if (source != null && source.isFile) {
+                    val receiveDir = File(appContext.filesDir, "nearby_received").apply { mkdirs() }
+                    val destination = File(receiveDir, "nearby_${update.payloadId}.payload")
+                    try {
+                        FileInputStream(source).use { input -> FileOutputStream(destination).use { output -> input.copyTo(output) } }
+                        callbacks.onPayloadFileCompleted(endpointId, destination)
+                    } catch (error: Exception) {
+                        callbacks.onStatus("ذخیره فایل دریافتی Nearby ناموفق بود: ${error.localizedMessage ?: error.javaClass.simpleName}")
+                    }
+                }
+            }
+        }
+    }
+
+    private val lifecycleCallback = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
+            callbacks.onConnectionInitiated(endpointId, endpointNames[endpointId] ?: info.endpointName, info.authenticationToken)
+            // ShareBox handles the connection decision in-app. The receiver only
+            // advertises while its receive screen is active; the sender explicitly
+            // selected this endpoint before requesting a connection.
+            acceptConnection(endpointId)
+        }
+
+        override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            val success = result.status.isSuccess
+            callbacks.onConnectionResult(
+                endpointId, success,
+                if (success) "اتصال Nearby برقرار شد." else "اتصال Nearby ناموفق بود: ${result.status.statusCode}"
+            )
+            if (success) {
+                stopDiscovery()
+                stopAdvertising()
+            }
+        }
+
+        override fun onDisconnected(endpointId: String) {
+            callbacks.onDisconnected(endpointId)
+        }
+    }
+
+    private val discoveryCallback = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            endpointNames[endpointId] = info.endpointName
+            callbacks.onEndpointFound(endpointId, info.endpointName)
+        }
+
+        override fun onEndpointLost(endpointId: String) {
+            endpointNames.remove(endpointId)
+            callbacks.onEndpointLost(endpointId)
+        }
+    }
+
+    fun startAdvertising(deviceName: String) {
+        if (advertising) return
+        val options = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
+        client.startAdvertising(deviceName, serviceId, lifecycleCallback, options)
+            .addOnSuccessListener {
+                advertising = true
+                callbacks.onStatus("گوشی با Nearby در دسترس دستگاه‌های نزدیک قرار گرفت.")
+            }
+            .addOnFailureListener { error -> callbacks.onStatus("شروع معرفی Nearby ناموفق بود: ${error.localizedMessage ?: error.javaClass.simpleName}") }
+    }
+
+    fun startDiscovery() {
+        if (discovering) return
+        val options = DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
+        client.startDiscovery(serviceId, discoveryCallback, options)
+            .addOnSuccessListener {
+                discovering = true
+                callbacks.onStatus("جست‌وجوی Google Nearby فعال شد.")
+            }
+            .addOnFailureListener { error -> callbacks.onStatus("جست‌وجوی Nearby ناموفق بود: ${error.localizedMessage ?: error.javaClass.simpleName}") }
+    }
+
+    fun requestConnection(endpointId: String, localDeviceName: String) {
+        client.requestConnection(localDeviceName, endpointId, lifecycleCallback)
+            .addOnFailureListener { error -> callbacks.onStatus("درخواست اتصال Nearby ارسال نشد: ${error.localizedMessage ?: error.javaClass.simpleName}") }
+    }
+
+    /** Call only after the receiver-side app has decided to accept this ShareBox peer. */
+    fun acceptConnection(endpointId: String) {
+        client.acceptConnection(endpointId, payloadCallback)
+            .addOnFailureListener { error -> callbacks.onStatus("پذیرش اتصال Nearby ناموفق بود: ${error.localizedMessage ?: error.javaClass.simpleName}") }
+    }
+
+    fun rejectConnection(endpointId: String) {
+        client.rejectConnection(endpointId)
+            .addOnFailureListener { error -> callbacks.onStatus("رد اتصال Nearby ناموفق بود: ${error.localizedMessage ?: error.javaClass.simpleName}") }
+    }
+
+    fun sendBytes(endpointId: String, bytes: ByteArray) {
+        require(bytes.size <= ConnectionsClient.MAX_BYTES_DATA_SIZE) {
+            "Nearby BYTES payload exceeds ${ConnectionsClient.MAX_BYTES_DATA_SIZE} bytes. Use a FILE payload for larger data."
+        }
+        client.sendPayload(endpointId, Payload.fromBytes(bytes))
+            .addOnFailureListener { error -> callbacks.onStatus("ارسال داده Nearby ناموفق بود: ${error.localizedMessage ?: error.javaClass.simpleName}") }
+    }
+
+    fun sendFile(endpointId: String, file: File) {
+        client.sendPayload(endpointId, Payload.fromFile(file))
+            .addOnFailureListener { error -> callbacks.onStatus("ارسال فایل با Nearby ناموفق بود: ${error.localizedMessage ?: error.javaClass.simpleName}") }
+    }
+
+    fun stopDiscovery() {
+        if (discovering) client.stopDiscovery()
+        discovering = false
+    }
+
+    fun stopAdvertising() {
+        if (advertising) client.stopAdvertising()
+        advertising = false
+    }
+
+    fun disconnect(endpointId: String) {
+        client.disconnectFromEndpoint(endpointId)
+    }
+
+    fun stopAll() {
+        stopDiscovery()
+        stopAdvertising()
+        client.stopAllEndpoints()
+        endpointNames.clear()
+        incomingFilePayloads.clear()
+    }
+}

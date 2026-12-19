@@ -165,11 +165,15 @@ class WifiDirectController(
         })
     }
 
-    fun removeGroup() {
-        if (!hasPermission()) return
+    fun removeGroup(onRemoved: () -> Unit = {}) {
+        if (!hasPermission()) {
+            onStatus("مجوز دستگاه‌های نزدیک برای بستن گروه Wi-Fi Direct لازم است.")
+            onRemoved()
+            return
+        }
         manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { onConnection(null); onStatus("شبکه Wi-Fi Direct بسته شد.") }
-            override fun onFailure(reason: Int) { onStatus("بستن شبکه ناموفق بود (کد $reason).") }
+            override fun onSuccess() { onConnection(null); onStatus("شبکه Wi-Fi Direct بسته شد."); onRemoved() }
+            override fun onFailure(reason: Int) { onStatus("بستن شبکه ناموفق بود (کد $reason). تلاش برای ادامه مسیر..."); onRemoved() }
         })
     }
 
