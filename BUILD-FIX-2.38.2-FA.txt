@@ -1,0 +1,10 @@
+ShareBox 2.38.2 - اصلاح خطاهای Build گزارش‌شده
+
+اصلاحات انجام‌شده:
+1) نسخه Kotlin Android و Compose از 2.0.21 به 2.1.20 ارتقا یافت تا با metadata کتابخانه play-services-nearby 19.5.0 سازگاری بهتری داشته باشد.
+2) تعریف تکراری nearbyDevices حذف شد.
+3) بلوک قدیمی NSD discovery که رکورد سه‌فیلدی را به NearbyDevice دو‌فیلدی می‌داد حذف شد؛ کشف دستگاه Nearby از مسیر Nearby Connections باقی است.
+4) در extractNearbyBundle عبارت return names اضافه شد تا تابع block-body مقدار خروجی را صریح برگرداند.
+
+محدودیت تأیید:
+این محیط Android SDK و Gradle اجرایی در دسترس ندارد؛ بنابراین assembleDebug اجرا نشده است. این بسته صرفاً اصلاحات متناظر با خطاهای گزارش‌شده و بررسی ایستای سورس را دارد. موفقیت Build یا اجرای APK ادعا نمی‌شود.

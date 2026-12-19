@@ -909,7 +909,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             onLocalDeviceAddress = { address -> receiverP2pAddress = address }
         )
     }
-    val nearbyDevices = remember { mutableStateListOf<NearbyDevice>() }
     var nearbyConnectedEndpoint by remember { mutableStateOf("") }
     val nearbyController = remember(context) {
         NearbyConnectionsController(context, context.packageName, object : NearbyConnectionsController.Callbacks {
@@ -1072,35 +1071,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     DisposableEffect(wifiDirectController) {
         wifiDirectController.register()
         onDispose { wifiDirectController.unregister() }
-    }
-
-    // Discover ShareBox receivers on the same Wi-Fi/hotspot without requiring manual IP entry.
-    DisposableEffect(nsdManager) {
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) {}
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!serviceInfo.serviceType.trimEnd('.').equals(NSD_SERVICE_TYPE.trimEnd('.'), true)) return
-                try {
-                    nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
-                        override fun onServiceResolved(info: NsdServiceInfo) {
-                            val host = info.host?.hostAddress ?: return
-                            if (host.isNotBlank() && info.port == PORT && nearbyDevices.none { it.host == host }) {
-                                nearbyDevices.add(NearbyDevice(info.serviceName, host, info.port))
-                            }
-                        }
-                    })
-                } catch (_: Exception) {}
-            }
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                nearbyDevices.removeAll { it.name == serviceInfo.serviceName }
-            }
-            override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { try { nsdManager.stopServiceDiscovery(this) } catch (_: Exception) {} }
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) { try { nsdManager.stopServiceDiscovery(this) } catch (_: Exception) {} }
-        }
-        try { nsdManager.discoverServices(NSD_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) } catch (_: Exception) {}
-        onDispose { try { nsdManager.stopServiceDiscovery(listener) } catch (_: Exception) {} }
     }
 
     DisposableEffect(receiverOn, server) {
@@ -2636,7 +2606,7 @@ private fun extractNearbyBundle(context: Context, archive: File): List<String> {
         }
     }
     require(names.isNotEmpty()) { "بسته انتقال فایل قابل‌شناسایی ندارد." }
-    names
+    return names
 }
 
 private suspend fun sendBatch(context: Context, files: List<PickedFile>, host: String, pin: String, activeSocket: java.util.concurrent.atomic.AtomicReference<Socket?>, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
