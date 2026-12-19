@@ -1,0 +1,16 @@
+ShareBox 2.43.7 - اصلاح خطای کامپایل Text
+
+خطای گزارش‌شده:
+MainActivity.kt:2278:60 No parameter with name 'style' found.
+
+علت:
+Text سفارشی ShareBox پارامتر style ندارد و پارامترهای فونت را جداگانه دریافت می‌کند.
+
+اصلاح:
+فراخوانی نوشته J A V A D I با پارامترهای fontFamily، fontSize، fontWeight، letterSpacing و textAlign انجام می‌شود؛ امضای Text سفارشی تغییر نکرده است.
+نسخه به 2.43.7 و versionCode به 53 افزایش یافته است.
+
+اعتبارسنجی:
+- تغییر خط گزارش‌شده با امضای Text سفارشی تطبیق داده شد.
+- بررسی ZIP پس از ساخت انجام می‌شود.
+- در این محیط Gradle/Android SDK موجود نیست؛ بنابراین Build کامل اجرا نشده و نبود خطاهای بعدی تضمین‌شده نیست.

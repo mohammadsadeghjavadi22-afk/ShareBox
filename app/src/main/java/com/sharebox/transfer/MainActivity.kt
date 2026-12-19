@@ -69,7 +69,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.FileProvider
@@ -2275,7 +2274,7 @@ private fun SettingsPage(modifier: Modifier, status: String, languageLabel: Stri
         Spacer(Modifier.weight(1f))
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Image(painter = painterResource(R.drawable.javadi_logo), contentDescription = "JAVADI logo", modifier = Modifier.size(width = 84.dp, height = 58.dp), contentScale = ContentScale.Fit)
-            Text("J A V A D I", color = Color(0xFFD8D1E8), style = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Light, letterSpacing = 2.4.sp, textAlign = TextAlign.Center))
+            Text("J A V A D I", color = Color(0xFFD8D1E8), fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Light, letterSpacing = 2.4.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(3.dp))
             Box(Modifier.width(54.dp).height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF9B8BBF), Color.Transparent))))
         }

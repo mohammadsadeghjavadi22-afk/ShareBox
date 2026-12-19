@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 52
-        versionName = "2.43.6-avatar-gallery-javadi"
+        versionCode = 53
+        versionName = "2.43.7-text-call-fix"
     }
     buildFeatures { compose = true }
     compileOptions {
