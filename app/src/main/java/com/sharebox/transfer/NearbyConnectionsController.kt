@@ -117,7 +117,7 @@ class NearbyConnectionsController(
             // ShareBox handles the connection decision in-app. The receiver only
             // advertises while its receive screen is active; the sender explicitly
             // selected this endpoint before requesting a connection.
-            acceptConnection(endpointId)
+            // Wait for explicit receiver approval in the ShareBox UI before accepting.
         }
 
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {

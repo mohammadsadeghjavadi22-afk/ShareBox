@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 57
-        versionName = "2.45.0-qr-session-picker-hardening"
+        versionCode = 58
+        versionName = "2.45.1-nearby-receiver-approval"
     }
     buildFeatures { compose = true }
     compileOptions {
