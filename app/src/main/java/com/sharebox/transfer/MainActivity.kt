@@ -510,6 +510,9 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var enlargedAvatar by remember { mutableStateOf<String?>(null) }
     var incomingInviteDetails by remember { mutableStateOf("") }
     var incomingInviteDecision by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    var pendingNearbyConnectionEndpoint by remember { mutableStateOf<String?>(null) }
+    var pendingNearbyConnectionName by remember { mutableStateOf("") }
+    var pendingNearbyAuthenticationToken by remember { mutableStateOf("") }
     val activeSendSocket = TransferRuntime.activeSendSocket
     val activeReceiveSocket = TransferRuntime.activeReceiveSocket
     var history by remember { mutableStateOf(loadHistory(context)) }
@@ -1012,7 +1015,10 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             }
             override fun onEndpointLost(endpointId: String) { nearbyDevices.removeAll { it.endpointId == endpointId } }
             override fun onConnectionInitiated(endpointId: String, name: String, authenticationToken: String) {
-                status = "درخواست اتصال امن از $name دریافت شد؛ در حال تأیید اتصال ShareBox."
+                pendingNearbyConnectionEndpoint = endpointId
+                pendingNearbyConnectionName = name
+                pendingNearbyAuthenticationToken = authenticationToken
+                status = "درخواست اتصال از $name دریافت شد؛ منتظر تأیید گیرنده است."
             }
             override fun onConnectionResult(endpointId: String, success: Boolean, message: String) {
                 status = message
@@ -1635,6 +1641,44 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     onBack = { nearbyController.stopAll(); udpDiscoveryController.stop(); tab = 6 }
                 )
             }
+        }
+        val nearbyApprovalEndpoint = pendingNearbyConnectionEndpoint
+        if (nearbyApprovalEndpoint != null) {
+            AlertDialog(
+                onDismissRequest = {
+                    nearbyController.rejectConnection(nearbyApprovalEndpoint)
+                    pendingNearbyConnectionEndpoint = null
+                    pendingNearbyConnectionName = ""
+                    pendingNearbyAuthenticationToken = ""
+                    status = "درخواست اتصال Nearby رد شد."
+                },
+                title = { Text("درخواست اتصال ShareBox") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("فرستنده: $pendingNearbyConnectionName", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("کد تأیید: $pendingNearbyAuthenticationToken", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("برای اطمینان، کد نمایش‌داده‌شده را با کد گوشی مقابل مقایسه کن. تا زمان تأیید، اتصال برقرار نمی‌شود.", color = Muted, fontSize = 12.sp)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        nearbyController.acceptConnection(nearbyApprovalEndpoint)
+                        pendingNearbyConnectionEndpoint = null
+                        pendingNearbyConnectionName = ""
+                        pendingNearbyAuthenticationToken = ""
+                        status = "درخواست اتصال تأیید شد؛ در حال برقراری اتصال امن..."
+                    }) { Text("تأیید اتصال") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        nearbyController.rejectConnection(nearbyApprovalEndpoint)
+                        pendingNearbyConnectionEndpoint = null
+                        pendingNearbyConnectionName = ""
+                        pendingNearbyAuthenticationToken = ""
+                        status = "درخواست اتصال Nearby رد شد."
+                    }) { Text("رد درخواست") }
+                }
+            )
         }
         val inviteDecision = incomingInviteDecision
         if (inviteDecision != null) {
