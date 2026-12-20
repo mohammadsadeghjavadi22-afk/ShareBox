@@ -8,10 +8,10 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.sharebox.transfer"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
-        versionCode = 58
-        versionName = "2.45.1-nearby-receiver-approval"
+        versionCode = 59
+        versionName = "2.46.0-android7-compat"
     }
     buildFeatures { compose = true }
     compileOptions {
