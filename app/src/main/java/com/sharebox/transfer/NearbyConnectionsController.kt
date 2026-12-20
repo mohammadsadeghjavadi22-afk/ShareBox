@@ -114,10 +114,9 @@ class NearbyConnectionsController(
     private val lifecycleCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
             callbacks.onConnectionInitiated(endpointId, endpointNames[endpointId] ?: info.endpointName, info.authenticationToken)
-            // ShareBox handles the connection decision in-app. The receiver only
-            // advertises while its receive screen is active; the sender explicitly
-            // selected this endpoint before requesting a connection.
-            // Wait for explicit receiver approval in the ShareBox UI before accepting.
+            // Keep the connection pending. ShareBox displays a receiver-side
+            // confirmation dialog and calls acceptConnection/rejectConnection
+            // only after the user makes an explicit choice.
         }
 
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {

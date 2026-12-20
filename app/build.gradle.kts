@@ -10,8 +10,8 @@ android {
         applicationId = "com.sharebox.transfer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 58
-        versionName = "2.45.1-nearby-receiver-approval"
+        versionCode = 59
+        versionName = "2.45.2-wifi-direct-routing-fix"
     }
     buildFeatures { compose = true }
     compileOptions {

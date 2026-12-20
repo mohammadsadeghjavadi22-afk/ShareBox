@@ -12,6 +12,8 @@ import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.InetSocketAddress
 import java.net.SocketException
 import java.util.concurrent.ConcurrentHashMap
@@ -128,10 +130,38 @@ class UdpDiscoveryController(
                 put("time", System.currentTimeMillis())
             }.toString().toByteArray(Charsets.UTF_8)
             if (data.size > MAX_PACKET_BYTES) return
-            val packet = DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), discoveryPort)
-            s.send(packet)
+            // Android may have no default broadcast route while Wi-Fi Direct is active.
+            // Send separately to each real Wi-Fi/P2P interface's subnet broadcast.
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            var sent = false
+            interfaces.asSequence()
+                .filter { it.isUp && !it.isLoopback && (it.name.contains("wlan", true) || it.name.contains("wifi", true) || it.name.contains("p2p", true)) }
+                .forEach { networkInterface ->
+                    networkInterface.interfaceAddresses.forEach { interfaceAddress ->
+                        val local = interfaceAddress.address
+                        val broadcast = interfaceAddress.broadcast
+                        if (local is Inet4Address && !local.isLoopbackAddress &&
+                            broadcast is Inet4Address && !broadcast.isAnyLocalAddress) {
+                            try {
+                                DatagramSocket(null).use { sender ->
+                                    sender.broadcast = true
+                                    sender.bind(InetSocketAddress(local, 0))
+                                    sender.send(DatagramPacket(data, data.size, broadcast, discoveryPort))
+                                    sent = true
+                                }
+                            } catch (_: java.net.SocketException) {
+                                // Continue with other Wi-Fi interfaces if one is unavailable.
+                            }
+                        }
+                    }
+                }
+            // No Wi-Fi/P2P broadcast route is normal before joining a local network.
+            // UDP is optional metadata and must never block QR or direct connections.
+            if (!sent) return
         } catch (e: Exception) {
-            if (running) listener.onError("ارسال اعلان UDP ناموفق بود: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            if (running && e !is java.net.NoRouteToHostException) {
+                listener.onError("ارسال اعلان UDP ناموفق بود: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            }
         }
     }
 

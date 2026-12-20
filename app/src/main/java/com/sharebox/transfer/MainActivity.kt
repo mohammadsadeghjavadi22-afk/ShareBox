@@ -91,6 +91,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import java.security.MessageDigest
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
@@ -510,7 +511,8 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
     var enlargedAvatar by remember { mutableStateOf<String?>(null) }
     var incomingInviteDetails by remember { mutableStateOf("") }
     var incomingInviteDecision by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
-    var pendingNearbyConnectionEndpoint by remember { mutableStateOf<String?>(null) }
+    // Nearby connections must remain pending until the receiver explicitly approves.
+    var pendingNearbyConnectionEndpoint by remember { mutableStateOf("") }
     var pendingNearbyConnectionName by remember { mutableStateOf("") }
     var pendingNearbyAuthenticationToken by remember { mutableStateOf("") }
     val activeSendSocket = TransferRuntime.activeSendSocket
@@ -1015,10 +1017,11 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
             }
             override fun onEndpointLost(endpointId: String) { nearbyDevices.removeAll { it.endpointId == endpointId } }
             override fun onConnectionInitiated(endpointId: String, name: String, authenticationToken: String) {
+                // Do not auto-accept here. Surface a receiver-side approval dialog first.
                 pendingNearbyConnectionEndpoint = endpointId
-                pendingNearbyConnectionName = name
+                pendingNearbyConnectionName = name.ifBlank { "گوشی ناشناس" }
                 pendingNearbyAuthenticationToken = authenticationToken
-                status = "درخواست اتصال از $name دریافت شد؛ منتظر تأیید گیرنده است."
+                status = "درخواست اتصال از ${name.ifBlank { "گوشی ناشناس" }} رسیده؛ منتظر تأیید گیرنده هستیم."
             }
             override fun onConnectionResult(endpointId: String, success: Boolean, message: String) {
                 status = message
@@ -1642,44 +1645,6 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                 )
             }
         }
-        val nearbyApprovalEndpoint = pendingNearbyConnectionEndpoint
-        if (nearbyApprovalEndpoint != null) {
-            AlertDialog(
-                onDismissRequest = {
-                    nearbyController.rejectConnection(nearbyApprovalEndpoint)
-                    pendingNearbyConnectionEndpoint = null
-                    pendingNearbyConnectionName = ""
-                    pendingNearbyAuthenticationToken = ""
-                    status = "درخواست اتصال Nearby رد شد."
-                },
-                title = { Text("درخواست اتصال ShareBox") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("فرستنده: $pendingNearbyConnectionName", color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("کد تأیید: $pendingNearbyAuthenticationToken", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("برای اطمینان، کد نمایش‌داده‌شده را با کد گوشی مقابل مقایسه کن. تا زمان تأیید، اتصال برقرار نمی‌شود.", color = Muted, fontSize = 12.sp)
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        nearbyController.acceptConnection(nearbyApprovalEndpoint)
-                        pendingNearbyConnectionEndpoint = null
-                        pendingNearbyConnectionName = ""
-                        pendingNearbyAuthenticationToken = ""
-                        status = "درخواست اتصال تأیید شد؛ در حال برقراری اتصال امن..."
-                    }) { Text("تأیید اتصال") }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        nearbyController.rejectConnection(nearbyApprovalEndpoint)
-                        pendingNearbyConnectionEndpoint = null
-                        pendingNearbyConnectionName = ""
-                        pendingNearbyAuthenticationToken = ""
-                        status = "درخواست اتصال Nearby رد شد."
-                    }) { Text("رد درخواست") }
-                }
-            )
-        }
         val inviteDecision = incomingInviteDecision
         if (inviteDecision != null) {
             AlertDialog(
@@ -1703,6 +1668,55 @@ private fun ShareBoxApp(context: Context, incomingSharedUris: List<Uri>) {
                     TextButton(onClick = { if (!inviteDecision.isCompleted) inviteDecision.complete(false) }) {
                         Text("رد درخواست")
                     }
+                }
+            )
+        }
+        if (pendingNearbyConnectionEndpoint.isNotBlank()) {
+            val requestedEndpoint = pendingNearbyConnectionEndpoint
+            val requestedName = pendingNearbyConnectionName
+            val verificationCode = pendingNearbyAuthenticationToken
+            AlertDialog(
+                onDismissRequest = {
+                    nearbyController.rejectConnection(requestedEndpoint)
+                    if (pendingNearbyConnectionEndpoint == requestedEndpoint) {
+                        pendingNearbyConnectionEndpoint = ""
+                        pendingNearbyConnectionName = ""
+                        pendingNearbyAuthenticationToken = ""
+                    }
+                    status = "درخواست اتصال رد شد؛ هیچ فایلی دریافت نشد."
+                },
+                title = { Text("درخواست اتصال ShareBox") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("${requestedName} می‌خواهد به این گوشی متصل شود و فایل بفرستد.", color = Color.White)
+                        if (verificationCode.isNotBlank()) {
+                            Text("کد تأیید دو گوشی:", color = Muted, fontSize = 12.sp)
+                            Text(verificationCode, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                            Text("اگر کد روی هر دو گوشی یکسان است، اتصال را تأیید کن.", color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        nearbyController.acceptConnection(requestedEndpoint)
+                        if (pendingNearbyConnectionEndpoint == requestedEndpoint) {
+                            pendingNearbyConnectionEndpoint = ""
+                            pendingNearbyConnectionName = ""
+                            pendingNearbyAuthenticationToken = ""
+                        }
+                        status = "درخواست اتصال ${requestedName} تأیید شد؛ در انتظار برقراری اتصال امن..."
+                    }) { Text("تأیید اتصال") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        nearbyController.rejectConnection(requestedEndpoint)
+                        if (pendingNearbyConnectionEndpoint == requestedEndpoint) {
+                            pendingNearbyConnectionEndpoint = ""
+                            pendingNearbyConnectionName = ""
+                            pendingNearbyAuthenticationToken = ""
+                        }
+                        status = "درخواست اتصال ${requestedName} رد شد؛ فایلی دریافت نشد."
+                    }) { Text("رد درخواست") }
                 }
             )
         }
@@ -2823,24 +2837,44 @@ private fun newPin(): String = (100000 + SecureRandom().nextInt(900000)).toStrin
  * routing behavior unchanged.
  */
 private fun bindToWifiDirectNetwork(context: Context, socket: Socket, host: String) {
-    try {
-        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val hostPrefix = host.split('.').take(3).joinToString(".")
-        val candidates = manager.allNetworks.mapNotNull { network ->
-            val properties = manager.getLinkProperties(network) ?: return@mapNotNull null
-            val iface = properties.interfaceName.orEmpty()
-            if (!iface.contains("p2p", ignoreCase = true)) return@mapNotNull null
-            network to properties
-        }
-        val selected = candidates.firstOrNull { (_, properties) ->
-            hostPrefix.isNotBlank() && properties.linkAddresses.any { address ->
-                address.address is Inet4Address && address.address.hostAddress.startsWith("$hostPrefix.")
-            }
-        } ?: candidates.firstOrNull()
-        selected?.first?.bindSocket(socket)
-    } catch (_: Exception) {
-        // Let the normal connect attempt report the useful network error and retry.
+    val remote = try { InetAddress.getByName(host) } catch (_: Exception) {
+        throw java.net.ConnectException("آدرس گوشی مقصد معتبر نیست: $host")
     }
+    if (remote !is Inet4Address) throw java.net.ConnectException("آدرس Wi-Fi Direct باید IPv4 باشد.")
+
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    fun sameSubnet(local: Inet4Address, prefixLength: Int): Boolean {
+        val localBytes = local.address
+        val remoteBytes = remote.address
+        if (localBytes.size != 4 || remoteBytes.size != 4) return false
+        for (bit in 0 until prefixLength.coerceIn(0, 32)) {
+            val byteIndex = bit / 8
+            val mask = 1 shl (7 - bit % 8)
+            if ((localBytes[byteIndex].toInt() and 0xff and mask) !=
+                (remoteBytes[byteIndex].toInt() and 0xff and mask)) return false
+        }
+        return true
+    }
+
+    // Match the destination against the actual IPv4 subnet and route of each
+    // Android Network. Interface names vary across manufacturers.
+    val candidates = manager.allNetworks.mapNotNull { network ->
+        val properties = manager.getLinkProperties(network) ?: return@mapNotNull null
+        val matchingAddress = properties.linkAddresses.firstOrNull { link ->
+            val address = link.address
+            address is Inet4Address && !address.isLoopbackAddress && sameSubnet(address, link.prefixLength)
+        } ?: return@mapNotNull null
+        if (!properties.routes.any { it.matches(remote) }) return@mapNotNull null
+        val capabilities = manager.getNetworkCapabilities(network)
+        val wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        Triple(network, properties, wifi)
+    }.sortedByDescending { (_, properties, wifi) ->
+        (if (properties.interfaceName.orEmpty().contains("p2p", true)) 2 else 0) + (if (wifi) 1 else 0)
+    }
+
+    val selected = candidates.firstOrNull()
+        ?: throw java.net.ConnectException("مسیر شبکه Wi-Fi Direct برای $host هنوز آماده نیست؛ دوباره تلاش کن.")
+    selected.first.bindSocket(socket)
 }
 
 private fun localIp(context: Context): String? {
